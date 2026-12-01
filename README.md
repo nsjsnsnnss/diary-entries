@@ -1,6 +1,6 @@
 # [Shared Diary Entries] 
 
-A lightweight shared memory journal built for **[me and my friends]** to save moments, photos, and notes in one place—and resurface old memories anytime.
+A lightweight shared memory journal built for **me and my friends** to save moments, photos, and notes in one place—and resurface old memories anytime.
 
 > Built for the **ILMUcode: Jom Bina Hackathon** (1–8 Dec 2026).
 
