@@ -14,7 +14,7 @@ A lightweight shared memory journal built for **me and my friends** to save mome
 
 ## Tech Stack
 - **Frontend:** JavaScript
-- **Backend & Storage:** ilmu-glm-5.3
+- **Backend & Storage:** Supabase (free tier for entries and photo uploads)
 - **Hosting:** GitHub Pages
 - **Built with:** ILMUcode
 
