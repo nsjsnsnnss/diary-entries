@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="A cozy shared scrapbook for best friends — keep your best photos and memories out of the messy group chat.">
+  <title>Shared Diary Entries</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📔</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Nunito:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ============ Landing screen ============ -->
+  <section id="screen-landing" class="screen">
+    <header class="hero">
+      <div class="hero-icon" aria-hidden="true">📔</div>
+      <h1>Shared Diary Entries</h1>
+      <p class="tagline">A cozy scrapbook for your best photos &amp; memories — kept safe from the messy group chat.</p>
+    </header>
+
+    <div id="my-journals-card" class="card hidden">
+      <h2>📂 My journals</h2>
+      <ul id="journals-list" class="journals-list"></ul>
+    </div>
+
+    <div class="card">
+      <h2>✨ Start a new journal</h2>
+      <form id="form-create">
+        <label class="field">
+          <span>Journal name</span>
+          <input id="create-name" type="text" maxlength="40" placeholder="e.g. Summer 2026 🌞" required>
+        </label>
+        <label class="field">
+          <span>Your display name</span>
+          <input id="create-your-name" type="text" maxlength="24" placeholder="e.g. Mia" required>
+        </label>
+        <fieldset class="type-picker">
+          <legend>Who can see it?</legend>
+          <label class="type-option">
+            <input type="radio" name="type" value="shared" checked>
+            <span>💌 Shared<br><small>Invite friends with a link</small></span>
+          </label>
+          <label class="type-option">
+            <input type="radio" name="type" value="private">
+            <span>🔒 Private<br><small>Just for me</small></span>
+          </label>
+        </fieldset>
+        <button class="btn btn-primary" type="submit">Create journal</button>
+      </form>
+    </div>
+
+    <div class="or-divider"><span>or join one</span></div>
+
+    <div class="card">
+      <h2>🚪 Join a journal</h2>
+      <form id="form-join">
+        <label class="field">
+          <span>Room code</span>
+          <input id="join-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>Your display name</span>
+          <input id="join-name" type="text" maxlength="24" placeholder="e.g. Asha" required>
+        </label>
+        <button class="btn btn-primary" type="submit">Join journal</button>
+        <p id="join-error" class="error hidden"></p>
+      </form>
+    </div>
+
+    <footer class="landing-foot">No accounts, no passwords — just a code between friends 💛</footer>
+  </section>
+
+  <!-- ============ Journal screen ============ -->
+  <section id="screen-journal" class="screen hidden">
+    <header class="journal-top">
+      <div class="top-row">
+        <button id="btn-home" class="btn btn-ghost" type="button">← Home</button>
+        <span id="journal-type" class="badge"></span>
+      </div>
+      <h2 id="journal-name"></h2>
+      <p id="members-line" class="members-line"></p>
+      <div class="invite-row">
+        <span class="code-chip">room&nbsp;<b id="journal-code"></b></span>
+        <button id="btn-copy-link" class="btn btn-small" type="button">🔗 Copy Invite Link</button>
+        <button id="btn-switch" class="btn btn-small" type="button">📂 My journals</button>
+      </div>
+    </header>
+
+    <button id="btn-throwback" class="btn btn-throwback" type="button">🎲 Random Throwback</button>
+
+    <div class="card entry-form-card">
+      <h2>📝 Add a memory</h2>
+      <form id="form-entry">
+        <label class="field">
+          <span>What happened?</span>
+          <textarea id="entry-text" rows="3" maxlength="1000" placeholder="Today we…"></textarea>
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span>Date</span>
+            <input id="entry-date" type="date">
+          </label>
+          <label class="field">
+            <span>Remind me on <small>(optional)</small></span>
+            <input id="entry-reminder" type="date">
+          </label>
+        </div>
+        <div class="photo-field">
+          <input type="file" id="entry-photo" accept="image/*" class="visually-hidden">
+          <label for="entry-photo" class="photo-label" id="photo-label">📷 Add a photo</label>
+          <div id="photo-preview" class="photo-preview hidden">
+            <img alt="Photo preview">
+            <button type="button" id="btn-remove-photo" title="Remove photo">✕</button>
+          </div>
+        </div>
+        <button class="btn btn-primary" type="submit">Save memory</button>
+      </form>
+    </div>
+
+    <h2 class="timeline-title">🕰️ Our timeline</h2>
+    <div id="reminder-banner" class="reminder-banner hidden" role="status"></div>
+    <ul id="timeline" class="timeline"></ul>
+    <p id="empty-state" class="empty hidden">Nothing here yet 🌱<br>Add the first memory above — future-you will be grateful.</p>
+  </section>
+
+  <!-- ============ Throwback modal ============ -->
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <button class="modal-close" id="btn-close-modal" type="button" aria-label="Close">✕</button>
+      <p class="modal-kicker" id="modal-title">✨ A little throwback ✨</p>
+      <div id="throwback-body"></div>
+      <div class="modal-actions">
+        <button id="btn-another" class="btn btn-primary" type="button">🎲 Another one</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ Journal switch modal ============ -->
+  <div id="switcher-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="switcher-title">
+    <div class="modal-card">
+      <button class="modal-close" id="btn-close-switcher" type="button" aria-label="Close">✕</button>
+      <p class="modal-kicker" id="switcher-title">📂 My journals</p>
+      <ul id="switcher-list" class="journals-list"></ul>
+      <div class="modal-actions">
+        <button id="btn-new-from-switcher" class="btn btn-primary" type="button">+ New journal</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

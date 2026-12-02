@@ -1,21 +1,29 @@
-# [Shared Diary Entries] 
+# [Shared Diary Entries] 📔
 
-A lightweight shared memory journal built for **me and my friends** to save moments, photos, and notes in one place—and resurface old memories anytime.
+A lightweight shared memory journal built for **me and my friends** to save
+moments, photos, and notes in one place — and resurface old memories anytime.
 
 > Built for the **ILMUcode: Jom Bina Hackathon** (1–8 Dec 2026).
 
 ## Who It's For
-**My bestfriends** — our best photos and memories always get buried in messy WhatsApp chats and forgotten. This gives us a private, shared scrapbook we can open in seconds without needing to create accounts.
+**My bestfriends** — our best photos and memories always get buried in messy
+WhatsApp chats and forgotten. This gives us a private, shared scrapbook we can
+open in seconds without needing to create accounts.
 
 ## Core Features (MVP)
-1. **Private & Shared Journals via Invite Code:** Create a private journal or a shared friend-group room. Friends join using a simple room code or shareable link and type their name—no login wall.
-2. **Shared Memory Timeline:** Add diary entries with text, dates, and uploaded photos so everyone in the group can contribute to the same timeline.
-3. **Random Throwback:** Click one button to resurface a random past entry and photo immediately, plus set custom reminder dates to revisit memories later.
+1. **Private & Shared Journals via Invite Code:** Create a private journal or a
+   shared friend-group room. Friends join using a simple room code or shareable
+   link and type their name — no login wall.
+2. **Shared Memory Timeline:** Add diary entries with text, dates, and uploaded
+   photos so everyone in the group can contribute to the same timeline.
+3. **Random Throwback:** Click one button to resurface a random past entry and
+   photo immediately, plus set custom reminder dates to revisit memories later.
 
 ## Tech Stack
-- **Frontend:** JavaScript
-- **Backend & Storage:** Supabase (free tier for entries and photo uploads)
-- **Hosting:** GitHub Pages
+- **Frontend:** plain HTML/CSS/JS in `public/` (no build step)
+- **Backend:** Node.js + Express (`server.js`)
+- **Database:** PostgreSQL via the `pg` package
+- **Hosting:** Railway
 - **Built with:** ILMUcode
 
 ## Live Demo
@@ -24,3 +32,61 @@ A lightweight shared memory journal built for **me and my friends** to save mome
 
 ## Proof of Real-World Use
 `[Will be updated on Day 6 with screenshots and feedback from real users]`
+
+## Deploy on Railway
+
+1. Push this folder to a GitHub repository.
+2. In Railway, create a new project → **Deploy from GitHub repo** and pick it.
+3. Add a **PostgreSQL** service to the same project.
+4. In your app service's **Variables** tab, add:
+
+   ```
+   DATABASE_URL=${{Postgres.DATABASE_URL}}
+   ```
+
+   Railway usually injects this automatically when you reference the database.
+
+5. Railway detects the `start` script (`node server.js`) and builds it.
+   The tables (`journals`, `members`, `entries`) are created automatically on
+   first boot.
+
+6. Open the generated domain and share invite links (`?room=ABC123`) with
+   your friends.
+
+### Environment variables
+
+| Variable       | Required | Purpose                                          |
+| -------------- | -------- | ------------------------------------------------ |
+| `DATABASE_URL` | yes      | PostgreSQL connection string                     |
+| `PORT`         | no       | Defaults to 3000; Railway provides it            |
+
+SSL is enabled automatically unless the connection string contains
+`sslmode=disable` (Railway's internal plugin endpoint is plain TCP).
+
+## Run locally
+
+```bash
+npm install
+# point DATABASE_URL at any local Postgres, e.g.:
+#   postgres://postgres:postgres@localhost:5432/diary
+set DATABASE_URL=postgres://postgres:postgres@localhost:5432/diary   # Windows
+npm start
+```
+
+Then open http://localhost:3000.
+
+## API overview
+
+| Method   | Route                            | Purpose                          |
+| -------- | -------------------------------- | -------------------------------- |
+| `GET`    | `/api/health`                    | Health check                     |
+| `POST`   | `/api/journals`                  | Create a journal                 |
+| `GET`    | `/api/journals?codes=A,B`        | Switcher list (light, no photos) |
+| `GET`    | `/api/journals/:code`            | Full journal + entries           |
+| `POST`   | `/api/journals/:code/join`       | Join under a display name        |
+| `POST`   | `/api/journals/:code/entries`    | Add an entry (base64 photo ok)   |
+| `DELETE` | `/api/journals/:code/entries/:id`| Delete an entry                  |
+| `DELETE` | `/api/journals/:code`            | Delete a journal                 |
+
+Each device keeps only a tiny local profile (display name + joined room
+codes); all journal data lives in PostgreSQL.
