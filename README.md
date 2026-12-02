@@ -3,6 +3,8 @@
 A lightweight shared memory journal built for **me and my friends** to save
 moments, photos, and notes in one place — and resurface old memories anytime.
 
+**Live App:** [https://diary-entries-production.up.railway.app](https://diary-entries-production.up.railway.app)
+
 > Built for the **ILMUcode: Jom Bina Hackathon** (1–8 Dec 2026).
 
 ## Who It's For
@@ -20,11 +22,16 @@ open in seconds without needing to create accounts.
    photo immediately, plus set custom reminder dates to revisit memories later.
 
 ## Tech Stack
-- **Frontend:** plain HTML/CSS/JS in `public/` (no build step)
-- **Backend:** Node.js + Express (`server.js`)
-- **Database:** PostgreSQL via the `pg` package
-- **Hosting:** Railway
-- **Built with:** ILMUcode
+* **Frontend:** HTML, CSS, JavaScript
+* **Backend:** Node.js, Express
+* **Database:** PostgreSQL
+* **Hosting:** Railway
+
+## How to Test
+1. Open [https://diary-entries-production.up.railway.app](https://diary-entries-production.up.railway.app).
+2. Click **+ New Journal** to create a shared journal and add an entry with a photo.
+3. Copy the invite link and open it in an incognito tab or on your phone to test real-time cross-device syncing.
+4. Add a second entry, then click **Random Throwback** to pull up a random memory.
 
 ## Live Demo
 - **Live Link:** `[Coming soon — deploying on Day 5]`
