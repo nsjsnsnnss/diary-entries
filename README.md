@@ -16,20 +16,23 @@ open in seconds without needing to create accounts.
 1. **Private & Shared Journals via Invite Code:** Create a private journal or a
    shared friend-group room. Friends join using a simple room code or shareable
    link and type their name — no login wall.
-2. **Shared Memory Timeline:** Add diary entries with text, dates, and uploaded
-   photos so everyone in the group can contribute to the same timeline.
-3. **Random Throwback:** Click one button to resurface a random past entry and
-   photo immediately, plus set custom reminder dates to revisit memories later.
+2. **Shared Memory Timeline:** Add diary entries with text, dates, and up to 5
+   photos and short videos (15 MB each) so everyone in the group can contribute
+   to the same timeline. Photos are compressed in the browser before upload;
+   videos stream with HTTP Range support.
+3. **Random Throwback:** Click one button to resurface a random past entry with
+   its photos and videos immediately, plus set custom reminder dates to revisit
+   memories later.
 
 ## Tech Stack
-* **Frontend:** HTML, CSS, JavaScript
-* **Backend:** Node.js, Express
-* **Database:** PostgreSQL
+* **Frontend:** HTML, CSS, JavaScript (plain, no build step)
+* **Backend:** Node.js, Express (`server.js`)
+* **Database:** PostgreSQL (media stored as BYTEA in `entry_media`)
 * **Hosting:** Railway
 
 ## How to Test
 1. Open [https://diary-entries-production.up.railway.app](https://diary-entries-production.up.railway.app).
-2. Click **+ New Journal** to create a shared journal and add an entry with a photo.
+2. Click **+ New Journal** to create a shared journal and add an entry with photos or a short video (up to 5 files, 15 MB each).
 3. Copy the invite link and open it in an incognito tab or on your phone to test real-time cross-device syncing.
 4. Add a second entry, then click **Random Throwback** to pull up a random memory.
 
@@ -89,11 +92,16 @@ Then open http://localhost:3000.
 | `GET`    | `/api/health`                    | Health check                     |
 | `POST`   | `/api/journals`                  | Create a journal                 |
 | `GET`    | `/api/journals?codes=A,B`        | Switcher list (light, no photos) |
-| `GET`    | `/api/journals/:code`            | Full journal + entries           |
+| `GET`    | `/api/journals/:code`            | Full journal + entries + media   |
 | `POST`   | `/api/journals/:code/join`       | Join under a display name        |
-| `POST`   | `/api/journals/:code/entries`    | Add an entry (base64 photo ok)   |
+| `POST`   | `/api/journals/:code/entries`    | Add an entry (multipart media)   |
+| `GET`    | `/api/media/:id`                 | Serve a photo/video (Range/206)  |
 | `DELETE` | `/api/journals/:code/entries/:id`| Delete an entry                  |
 | `DELETE` | `/api/journals/:code`            | Delete a journal                 |
 
 Each device keeps only a tiny local profile (display name + joined room
-codes); all journal data lives in PostgreSQL.
+codes); all journal data lives in PostgreSQL. Entry media (photos and videos)
+is stored as BYTEA in the `entry_media` table — nothing touches the local
+filesystem, so it survives Railway redeploys. Entries carry a `media` array of
+`{ id, mimeType, url }`; older entries created with the single-photo format
+keep rendering unchanged.

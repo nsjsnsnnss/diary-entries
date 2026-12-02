@@ -216,8 +216,8 @@ function roomFromUrl() {
   return raw ? raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6) : "";
 }
 
-/** Downscale + compress a photo to a base64 JPEG. */
-async function compressPhoto(file, maxDim = 1024, quality = 0.72) {
+/** Downscale + compress an image to a JPEG Blob (max width, quality). */
+async function compressImage(file, maxDim = 1000, quality = 0.8) {
   const bitmap = await createImageBitmap(file);
   let { width, height } = bitmap;
   if (width > maxDim || height > maxDim) {
@@ -229,7 +229,15 @@ async function compressPhoto(file, maxDim = 1024, quality = 0.72) {
   canvas.width = width;
   canvas.height = height;
   canvas.getContext("2d").drawImage(bitmap, 0, 0, width, height);
-  return canvas.toDataURL("image/jpeg", quality);
+  return new Promise((resolve) =>
+    canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality)
+  );
+}
+
+/** Format a byte count for the "too large" warnings. */
+function prettyBytes(n) {
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.round(n / 1024)} KB`;
 }
 
 function toast(msg) {
@@ -260,7 +268,7 @@ async function safeAwait(promise) {
 const state = {
   room: "",      // current journal code
   name: "",      // current display name
-  photo: null,   // pending base64 photo in the add-entry form
+  media: [],     // pending files in the add-entry form: { file, kind, previewUrl }
   journal: null, // cached journal object (entries included)
   profile: DB.loadProfile(),
 };
@@ -423,31 +431,104 @@ async function removeJournal(code) {
   toast("Journal removed 🗑️");
 }
 
-/* ---- photo upload ---- */
+/* ---- media upload ---- */
 
-async function handlePhotoPick(e) {
-  const file = e.target.files && e.target.files[0];
+const MAX_MEDIA = 5;
+const MAX_VIDEO_BYTES = 15 * 1024 * 1024; // server enforces the same limit
+
+async function handleMediaPick(e) {
+  const files = Array.from(e.target.files || []);
   e.target.value = "";
-  if (!file) return;
-  if (!file.type.startsWith("image/")) {
-    toast("That doesn't look like an image 🤔");
+  if (!files.length) return;
+
+  const room = MAX_MEDIA - state.media.length;
+  if (room <= 0) {
+    toast(`That's already ${MAX_MEDIA} files — remove one first 🙂`);
     return;
   }
-  try {
-    state.photo = await compressPhoto(file);
-    $("#photo-preview img").src = state.photo;
-    $("#photo-preview").classList.remove("hidden");
-    $("#photo-label").classList.add("hidden");
-  } catch {
-    toast("Couldn't read that photo — try another one.");
+  if (files.length > room) {
+    toast(`Only ${room} more can be added (max ${MAX_MEDIA} per memory).`);
   }
+
+  for (const file of files.slice(0, room)) {
+    if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
+      toast(`“${file.name}” isn't a photo or video 🤔`);
+      continue;
+    }
+    try {
+      if (file.type.startsWith("image/")) {
+        // Compress phone photos in the browser so uploads are quick.
+        const blob = await compressImage(file);
+        state.media.push({
+          kind: "image",
+          file: new File([blob], "photo.jpg", { type: "image/jpeg" }),
+          previewUrl: URL.createObjectURL(blob),
+        });
+      } else {
+        if (file.size > MAX_VIDEO_BYTES) {
+          toast(
+            `“${file.name}” is ${prettyBytes(file.size)} — videos need to be under 15 MB 🎬`
+          );
+          continue;
+        }
+        state.media.push({
+          kind: "video",
+          file,
+          previewUrl: URL.createObjectURL(file),
+        });
+      }
+    } catch {
+      toast(`Couldn't read “${file.name}” — try another one.`);
+    }
+  }
+  renderMediaPreviews();
 }
 
-function clearPhoto() {
-  state.photo = null;
-  $("#photo-preview").classList.add("hidden");
-  $("#photo-label").classList.remove("hidden");
+function removePendingMedia(index) {
+  const item = state.media[index];
+  if (item) URL.revokeObjectURL(item.previewUrl);
+  state.media.splice(index, 1);
+  renderMediaPreviews();
+}
+
+function clearMedia() {
+  for (const m of state.media) URL.revokeObjectURL(m.previewUrl);
+  state.media = [];
+  renderMediaPreviews();
   $("#entry-photo").value = "";
+}
+
+function renderMediaPreviews() {
+  const wrap = $("#photo-previews");
+  wrap.innerHTML = "";
+  state.media.forEach((m, i) => {
+    const div = document.createElement("div");
+    div.className = "preview-item";
+    const mediaEl = document.createElement(m.kind === "video" ? "video" : "img");
+    mediaEl.src = m.previewUrl;
+    if (m.kind === "video") {
+      mediaEl.muted = true;
+      mediaEl.playsInline = true;
+      mediaEl.preload = "metadata";
+    }
+    mediaEl.alt = "Preview";
+    div.appendChild(mediaEl);
+    if (m.kind === "video") {
+      const badge = document.createElement("span");
+      badge.className = "preview-badge";
+      badge.textContent = "video";
+      div.appendChild(badge);
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "preview-remove";
+    btn.textContent = "✕";
+    btn.title = "Remove";
+    btn.setAttribute("aria-label", `Remove ${m.kind} ${i + 1}`);
+    btn.addEventListener("click", () => removePendingMedia(i));
+    div.appendChild(btn);
+    wrap.appendChild(div);
+  });
 }
 
 /* ---- add entry ---- */
@@ -458,34 +539,51 @@ async function handleAddEntry(e) {
   const date = $("#entry-date").value;
   const reminder = $("#entry-reminder").value || null;
 
-  if (!text && !state.photo) {
-    toast("Write a little something or add a photo 🥺");
+  if (!text && state.media.length === 0) {
+    toast("Write a little something or add a photo/video 🥺");
     return;
   }
 
-  const entry = {
-    id: eId(),
-    author: state.name,
-    text,
-    date: date || todayStr(),
-    photo: state.photo,
-    reminder,
-  };
+  // Multipart upload: fields + up to 5 media files.
+  const form = new FormData();
+  form.append("id", eId());
+  form.append("author", state.name);
+  form.append("text", text);
+  form.append("date", date || todayStr());
+  if (reminder) form.append("reminder", reminder);
+  for (const m of state.media) form.append("media", m.file, m.file.name);
 
-  const saveBtn = $("#form-entry button[type=submit]");
+  const saveBtn = $("#btn-save-entry");
+  const originalLabel = saveBtn.textContent;
   saveBtn.disabled = true;
+  saveBtn.textContent = "Uploading… ⏳";
   try {
-    await safeAwait(DB.addEntry(state.room, entry));
+    const res = await fetch(`/api/journals/${encodeURIComponent(state.room)}/entries`, {
+      method: "POST",
+      body: form,
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* non-JSON error body */
+    }
+    if (!res.ok) {
+      throw new Error((data && data.error) || `Upload failed (${res.status})`);
+    }
     $("#entry-text").value = "";
     $("#entry-reminder").value = "";
-    clearPhoto();
+    clearMedia();
     state.journal = await DB.getJournal(state.room);
     renderTimeline();
     toast("Memory saved 💛");
-  } catch {
+  } catch (err) {
+    console.error(err);
+    toast(`⚠️ ${err.message || "Upload failed — please try again."}`);
     /* keep the form filled so nothing is lost */
   } finally {
     saveBtn.disabled = false;
+    saveBtn.textContent = originalLabel;
   }
 }
 
@@ -604,6 +702,67 @@ function isDue(entry) {
   return !!entry.reminder && entry.reminder <= todayStr();
 }
 
+/** Open a photo fullscreen in the lightbox. */
+function openLightbox(src) {
+  $("#lightbox-img").src = src;
+  $("#lightbox").classList.remove("hidden");
+}
+
+function closeLightbox() {
+  $("#lightbox").classList.add("hidden");
+  $("#lightbox-img").src = "";
+}
+
+/**
+ * Build the media gallery HTML for an entry: a responsive grid of
+ * photos (tap-to-view fullscreen) and inline playable videos.
+ * Handles the new `media` array plus the legacy single base64 photo.
+ */
+function mediaGridHtml(entry) {
+  const parts = [];
+  const items = [];
+
+  // Legacy single-photo entries (base64) still render as a plain image.
+  if (entry.photo) {
+    parts.push(
+      `<img class="legacy-photo" src="${entry.photo}" alt="Memory photo by ${escapeHtml(entry.author)}" data-lightbox>`
+    );
+  }
+  for (const m of entry.media || []) {
+    items.push(m);
+  }
+
+  if (items.length) {
+    const cls = `media-grid count-${Math.min(items.length, 4)}`;
+    const cells = items
+      .map((m, i) => {
+        if (m.mimeType && m.mimeType.startsWith("video/")) {
+          return `
+            <div class="media-item">
+              <video controls playsinline preload="metadata" src="${m.url}" aria-label="Video ${i + 1}"></video>
+              <span class="media-count">▶ video</span>
+            </div>`;
+        }
+        return `
+          <div class="media-item">
+            <img src="${m.url}" alt="Memory photo ${i + 1} by ${escapeHtml(entry.author)}" loading="lazy" data-lightbox>
+            ${items.length > 1 ? `<span class="media-count">${i + 1}/${items.length}</span>` : ""}
+          </div>`;
+      })
+      .join("");
+    parts.push(`<div class="${cls}">${cells}</div>`);
+  }
+
+  return parts.join("");
+}
+
+/** Wire lightbox + video taps inside a freshly rendered container. */
+function wireMediaInteractions(container) {
+  container.querySelectorAll("img[data-lightbox]").forEach((img) => {
+    img.addEventListener("click", () => openLightbox(img.src));
+  });
+}
+
 function renderTimeline() {
   const j = state.journal;
   const entries = [...j.entries].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
@@ -632,7 +791,7 @@ function renderTimeline() {
         <span class="entry-author">${escapeHtml(entry.author)}</span>
         <span class="entry-date">📅 ${prettyDate(entry.date)}</span>
       </div>
-      ${entry.photo ? `<img src="${entry.photo}" alt="Memory photo by ${escapeHtml(entry.author)}">` : ""}
+      ${mediaGridHtml(entry)}
       <p class="entry-text">${escapeHtml(entry.text || "")}</p>
       <div class="entry-foot">
         ${
@@ -642,6 +801,7 @@ function renderTimeline() {
         }
         <button class="btn-delete" data-id="${entry.id}">🗑 remove</button>
       </div>`;
+    wireMediaInteractions(li);
     list.appendChild(li);
   }
 
@@ -659,7 +819,7 @@ function renderThrowback(entry) {
       <span class="entry-author">${escapeHtml(entry.author)}</span>
       <span class="entry-date">📅 ${prettyDate(entry.date)}</span>
     </div>
-    ${entry.photo ? `<img src="${entry.photo}" alt="Throwback photo by ${escapeHtml(entry.author)}">` : ""}
+    ${mediaGridHtml(entry)}
     <p class="entry-text">${escapeHtml(entry.text || "")}</p>
     <div class="entry-foot">
       ${
@@ -668,6 +828,7 @@ function renderThrowback(entry) {
           : ""
       }
     </div>`;
+  wireMediaInteractions(li);
   $("#throwback-body").appendChild(li);
 }
 
@@ -691,8 +852,7 @@ function wireEvents() {
     if (e.target.id === "switcher-modal") closeSwitcher();
   });
 
-  $("#entry-photo").addEventListener("change", handlePhotoPick);
-  $("#btn-remove-photo").addEventListener("click", clearPhoto);
+  $("#entry-photo").addEventListener("change", handleMediaPick);
   $("#form-entry").addEventListener("submit", handleAddEntry);
 
   $("#btn-throwback").addEventListener("click", openThrowback);
@@ -701,10 +861,16 @@ function wireEvents() {
   $("#modal").addEventListener("click", (e) => {
     if (e.target.id === "modal") closeThrowback();
   });
+
+  $("#btn-close-lightbox").addEventListener("click", closeLightbox);
+  $("#lightbox").addEventListener("click", (e) => {
+    if (e.target.id === "lightbox") closeLightbox();
+  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeThrowback();
       closeSwitcher();
+      closeLightbox();
     }
   });
 }

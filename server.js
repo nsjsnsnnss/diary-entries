@@ -14,10 +14,24 @@
 
 const path = require("path");
 const express = require("express");
+const multer = require("multer");
 const { Pool } = require("pg");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+/* ---------- media upload limits ---------- */
+
+const MAX_FILES_PER_ENTRY = 5;
+const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB per image/video
+const MAX_BODY_BYTES = MAX_FILES_PER_ENTRY * MAX_FILE_BYTES + 1 * 1024 * 1024; // files + fields
+
+// multer keeps uploads in memory (never on disk — Railway's disk is
+// ephemeral); the buffers go straight into PostgreSQL BYTEA.
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: MAX_FILES_PER_ENTRY, fileSize: MAX_FILE_BYTES },
+});
 
 if (!process.env.DATABASE_URL) {
   console.error("Missing DATABASE_URL — set it to your PostgreSQL connection string.");
@@ -73,12 +87,31 @@ async function initSchema() {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS entries_journal_idx ON entries (journal_code);`);
+  // Media lives in the database (BYTEA), not on disk — Railway's filesystem
+  // is ephemeral. Additive only: existing tables/columns are never touched,
+  // so entries created with the old single-photo column keep working.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS entry_media (
+      id         SERIAL PRIMARY KEY,
+      entry_id   TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+      mime_type  TEXT NOT NULL,
+      data       BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS entry_media_entry_idx ON entry_media (entry_id);`);
 }
 
 /* ---------- helpers ---------- */
 
 const CODE_RE = /^[A-Z0-9]{6}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MIME_RE = /^(image|video)\/[a-z0-9.+-]+$/i;
+
+/** Allowed media mime types (kept permissive for phone camera formats). */
+function isAllowedMime(mime) {
+  return typeof mime === "string" && MIME_RE.test(mime) && !/^video\/x-matroska/i.test(mime);
+}
 
 /** Validate a room code from a route param. */
 function validCode(code) {
@@ -90,17 +123,53 @@ function fail(res, status, message) {
   res.status(status).json({ error: message });
 }
 
-/** Entry row -> API entry object (photo included). */
-function rowToEntry(row) {
+/**
+ * Entry row (+ already fetched media rows) -> API entry object.
+ * `media` is the new shape: [{ id, mimeType, url }]. Entries created
+ * before this upgrade stored a single base64 `photo`, which is still
+ * returned so old cards keep rendering.
+ */
+function rowToEntry(row, mediaRows) {
+  const media = (mediaRows || []).map((m) => ({
+    id: m.id,
+    mimeType: m.mime_type,
+    url: `/api/media/${m.id}`,
+  }));
   return {
     id: row.id,
     author: row.author,
     text: row.text || "",
     date: row.entry_date,
     photo: row.photo || null,
+    media,
     reminder: row.reminder || null,
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
   };
+}
+
+/** Load media rows for a set of entry ids, grouped by entry_id. */
+async function loadMediaForEntries(entryIds) {
+  if (!entryIds.length) return new Map();
+  const rows = await pool.query(
+    "SELECT id, entry_id, mime_type FROM entry_media WHERE entry_id = ANY($1::text[]) ORDER BY id",
+    [entryIds]
+  );
+  const map = new Map();
+  for (const r of rows.rows) {
+    if (!map.has(r.entry_id)) map.set(r.entry_id, []);
+    map.get(r.entry_id).push(r);
+  }
+  return map;
+}
+
+/** Fetch entries for a journal code, with media attached. */
+async function loadEntries(code) {
+  const entries = await pool.query(
+    "SELECT * FROM entries WHERE journal_code = $1 ORDER BY entry_date DESC, created_at DESC",
+    [code]
+  );
+  const mediaMap = await loadMediaForEntries(entries.rows.map((r) => r.id));
+  return entries.rows.map((r) => rowToEntry(r, mediaMap.get(r.id)));
 }
 
 /** Journal row (+ already fetched members/entries) -> API journal object. */
@@ -118,7 +187,9 @@ function rowToJournal(row, members, entries) {
 /* ---------- API routes ---------- */
 
 const api = express.Router();
-api.use(express.json({ limit: "12mb" })); // roomy enough for base64 photos
+// JSON for most routes; the entries POST uses its own body parsing
+// (multipart via multer, or JSON for the legacy single-photo path).
+api.use(express.json({ limit: "12mb" }));
 
 /** Health check. */
 api.get("/health", async (req, res) => {
@@ -182,7 +253,7 @@ api.post("/journals/:code/join", async (req, res) => {
       [code]
     );
     await client.query("COMMIT");
-    res.json(rowToJournal(journal.rows[0], members.rows.map((r) => r.name), entries.rows.map(rowToEntry)));
+    res.json(rowToJournal(journal.rows[0], members.rows.map((r) => r.name), await loadEntries(code)));
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     throw err;
@@ -202,11 +273,7 @@ api.get("/journals/:code", async (req, res) => {
     "SELECT name FROM members WHERE journal_code = $1 ORDER BY joined_at",
     [code]
   );
-  const entries = await pool.query(
-    "SELECT * FROM entries WHERE journal_code = $1 ORDER BY entry_date DESC, created_at DESC",
-    [code]
-  );
-  res.json(rowToJournal(journal.rows[0], members.rows.map((r) => r.name), entries.rows.map(rowToEntry)));
+  res.json(rowToJournal(journal.rows[0], members.rows.map((r) => r.name), await loadEntries(code)));
 });
 
 /**
@@ -244,19 +311,64 @@ api.get("/journals", async (req, res) => {
   );
 });
 
-/** Add an entry. Body: { author, text, date, photo, reminder } */
-api.post("/journals/:code/entries", async (req, res) => {
+/**
+ * Add an entry. Sent as multipart/form-data so it can carry media files:
+ *   fields: id, author, text, date, reminder
+ *   files:  media (up to 5 images/videos, 15 MB each)
+ * The old JSON body (single base64 photo) is still accepted so older
+ * clients keep working.
+ */
+api.post("/journals/:code/entries", (req, res, next) => {
+  // Detect multipart by content type; otherwise fall back to JSON parsing.
+  const isMultipart = /^multipart\/form-data/i.test(req.headers["content-type"] || "");
+  if (!isMultipart) return next("route");
+  upload.array("media", MAX_FILES_PER_ENTRY)(req, res, (err) => {
+    if (err) {
+      if (err.code === "LIMIT_FILE_COUNT") {
+        return fail(res, 400, `That's too many files — up to ${MAX_FILES_PER_ENTRY} photos/videos per memory.`);
+      }
+      if (err.code === "LIMIT_FILE_SIZE") {
+        return fail(res, 413, "One of those files is over 15 MB — trim the video or use a smaller photo.");
+      }
+      if (err.code === "LIMIT_UNEXPECTED_FILE") {
+        return fail(res, 400, "Unexpected upload field — files must be sent as 'media'.");
+      }
+      return fail(res, 500, "Upload failed — please try again.");
+    }
+    createEntry(req, res, req.body, req.files || []).catch(next);
+  });
+});
+
+/** Old-style JSON entry creation (base64 single photo), kept for compatibility. */
+api.post("/journals/:code/entries", express.json({ limit: "12mb" }), async (req, res) => {
+  await createEntry(req, res, req.body, []);
+});
+
+/** Shared entry-creation logic for multipart and JSON clients. */
+async function createEntry(req, res, body, files) {
   const code = String(req.params.code || "").toUpperCase();
   if (!CODE_RE.test(code)) return fail(res, 400, "Invalid room code.");
 
-  const author = String(req.body.author || "").trim().slice(0, 40);
-  const text = String(req.body.text || "").trim().slice(0, 2000);
-  let date = String(req.body.date || "");
-  let reminder = req.body.reminder ? String(req.body.reminder) : null;
-  let photo = typeof req.body.photo === "string" ? req.body.photo : null;
+  const author = String(body.author || "").trim().slice(0, 40);
+  const text = String(body.text || "").trim().slice(0, 2000);
+  let date = String(body.date || "");
+  let reminder = body.reminder ? String(body.reminder) : null;
+  let photo = typeof body.photo === "string" ? body.photo : null;
 
   if (!author) return fail(res, 400, "Author name is required.");
-  if (!text && !photo) return fail(res, 400, "An entry needs text or a photo.");
+  if (files.length > MAX_FILES_PER_ENTRY) {
+    return fail(res, 400, `That's too many files — up to ${MAX_FILES_PER_ENTRY} photos/videos per memory.`);
+  }
+  for (const f of files) {
+    if (!isAllowedMime(f.mimetype)) {
+      return fail(res, 400, `“${f.originalname}” isn't a photo or video we can save.`);
+    }
+    if (f.size > MAX_FILE_BYTES) {
+      return fail(res, 413, `“${f.originalname}” is over 15 MB — trim the video or use a smaller photo.`);
+    }
+  }
+  const hasMedia = files.length > 0;
+  if (!text && !photo && !hasMedia) return fail(res, 400, "An entry needs text, a photo, or a video.");
   if (!DATE_RE.test(date)) date = new Date().toISOString().slice(0, 10);
   if (reminder && !DATE_RE.test(reminder)) reminder = null;
   if (photo && !/^data:image\/[a-z+]+;base64,/i.test(photo)) {
@@ -271,24 +383,94 @@ api.post("/journals/:code/entries", async (req, res) => {
   const exists = await pool.query("SELECT 1 FROM journals WHERE code = $1", [code]);
   if (exists.rows.length === 0) return fail(res, 404, "No journal with that code.");
 
-  const id = req.body.id || null; // client-generated id, kept if present
-  const inserted = await pool.query(
-    `INSERT INTO entries (id, journal_code, author, text, entry_date, photo, reminder)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
-     ON CONFLICT (id) DO UPDATE
-       SET journal_code = EXCLUDED.journal_code,
-           author = EXCLUDED.author,
-           text = EXCLUDED.text,
-           entry_date = EXCLUDED.entry_date,
-           photo = EXCLUDED.photo,
-           reminder = EXCLUDED.reminder
-     RETURNING *`,
-    [id, code, author, text, date, photo, reminder]
-  );
-  res.status(201).json(rowToEntry(inserted.rows[0]));
+  const id = body.id || null; // client-generated id, kept if present
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const inserted = await client.query(
+      `INSERT INTO entries (id, journal_code, author, text, entry_date, photo, reminder)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (id) DO UPDATE
+         SET journal_code = EXCLUDED.journal_code,
+             author = EXCLUDED.author,
+             text = EXCLUDED.text,
+             entry_date = EXCLUDED.entry_date,
+             photo = EXCLUDED.photo,
+             reminder = EXCLUDED.reminder
+       RETURNING *`,
+      [id, code, author, text, date, photo, reminder]
+    );
+    const entryRow = inserted.rows[0];
+    // On a retried (id-conflict) upload, replace the old media set.
+    await client.query("DELETE FROM entry_media WHERE entry_id = $1", [entryRow.id]);
+    for (const f of files) {
+      await client.query(
+        "INSERT INTO entry_media (entry_id, mime_type, data) VALUES ($1, $2, $3)",
+        [entryRow.id, f.mimetype, f.buffer]
+      );
+    }
+    await client.query("COMMIT");
+    const media = await pool.query(
+      "SELECT id, mime_type FROM entry_media WHERE entry_id = $1 ORDER BY id",
+      [entryRow.id]
+    );
+    res.status(201).json(rowToEntry(entryRow, media.rows));
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Serve one media file with full Range (206 Partial Content) support so
+ * videos stream and scrub properly in iPhone Safari and Android Chrome.
+ */
+api.get("/media/:id(\\d+)", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return fail(res, 400, "Invalid media id.");
+
+  const result = await pool.query("SELECT mime_type, data FROM entry_media WHERE id = $1", [id]);
+  if (result.rows.length === 0) return fail(res, 404, "Media not found.");
+  const { mime_type: mimeType, data } = result.rows[0];
+  const size = data.length; // BYTEA arrives as Buffer
+
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Content-Type", mimeType);
+  res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+
+  const rangeHeader = req.headers.range;
+  if (!rangeHeader) {
+    res.setHeader("Content-Length", size);
+    return res.status(200).end(data);
+  }
+
+  // Parse "bytes=start-end" (end optional; multiple ranges not supported —
+  // browsers only ever send single ranges).
+  const match = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+  if (!match) return fail(res, 416, "Invalid range.");
+
+  let start = match[1] === "" ? 0 : Number(match[1]);
+  let end = match[2] === "" ? size - 1 : Number(match[2]);
+  if (match[1] === "" && match[2] !== "") {
+    // Suffix form "bytes=-N": last N bytes.
+    start = Math.max(0, size - Number(match[2]));
+    end = size - 1;
+  }
+  if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= size) {
+    res.setHeader("Content-Range", `bytes */${size}`);
+    return res.status(416).end();
+  }
+  end = Math.min(end, size - 1);
+
+  const chunk = data.subarray(start, end + 1);
+  res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
+  res.setHeader("Content-Length", chunk.length);
+  res.status(206).end(chunk);
 });
 
-/** Delete one entry. */
+/** Delete one entry (media cascades via FK). */
 api.delete("/journals/:code/entries/:id", async (req, res) => {
   const code = String(req.params.code || "").toUpperCase();
   const id = String(req.params.id || "");
@@ -329,8 +511,14 @@ app.use((req, res, next) => {
 app.use((err, req, res, next) => {
   console.error("Unhandled error:", err.message);
   if (res.headersSent) return next(err);
-  const status = err.type === "entity.too.large" ? 413 : 500;
-  res.status(status).json({ error: status === 413 ? "Payload too large." : "Something went wrong on our side." });
+  const isTooLarge = err.type === "entity.too.large" || err.code === "LIMIT_FILE_SIZE";
+  const status = isTooLarge ? 413 : 500;
+  const message = isTooLarge
+    ? "That upload is over 15 MB — trim the video or use a smaller photo."
+    : err.code === "LIMIT_FILE_COUNT"
+      ? "That's too many files — up to 5 photos/videos per memory."
+      : "Something went wrong on our side.";
+  res.status(status).json({ error: message });
 });
 
 /* ---------- boot ---------- */

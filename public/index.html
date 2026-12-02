@@ -109,14 +109,12 @@
           </label>
         </div>
         <div class="photo-field">
-          <input type="file" id="entry-photo" accept="image/*" class="visually-hidden">
-          <label for="entry-photo" class="photo-label" id="photo-label">📷 Add a photo</label>
-          <div id="photo-preview" class="photo-preview hidden">
-            <img alt="Photo preview">
-            <button type="button" id="btn-remove-photo" title="Remove photo">✕</button>
-          </div>
+          <input type="file" id="entry-photo" accept="image/*,video/*" multiple class="visually-hidden">
+          <label for="entry-photo" class="photo-label" id="photo-label">📷️ Add photos / video</label>
+          <p class="photo-hint">Up to 5 photos or short videos (15 MB each)</p>
+          <div id="photo-previews" class="photo-previews"></div>
         </div>
-        <button class="btn btn-primary" type="submit">Save memory</button>
+        <button class="btn btn-primary" type="submit" id="btn-save-entry">Save memory</button>
       </form>
     </div>
 
@@ -136,6 +134,12 @@
         <button id="btn-another" class="btn btn-primary" type="button">🎲 Another one</button>
       </div>
     </div>
+  </div>
+
+  <!-- ============ Fullscreen photo lightbox ============ -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Photo viewer">
+    <button class="lightbox-close" id="btn-close-lightbox" type="button" aria-label="Close">✕</button>
+    <img id="lightbox-img" alt="Photo">
   </div>
 
   <!-- ============ Journal switch modal ============ -->
