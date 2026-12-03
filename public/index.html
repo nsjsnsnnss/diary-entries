@@ -2,36 +2,36 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="A cozy shared scrapbook for best friends — keep your best photos and memories out of the messy group chat.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="A shared editorial diary for best friends — photos, videos and memories in one quiet place.">
   <title>Shared Diary Entries</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📔</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%230D0D0D'/><text x='50' y='68' font-family='monospace' font-size='52' fill='%23FFFFFF' text-anchor='middle'>S</text></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Nunito:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
   <!-- ============ Landing screen ============ -->
-  <section id="screen-landing" class="screen">
+  <section id="screen-landing" class="screen screen-landing">
     <header class="hero">
-      <div class="hero-icon" aria-hidden="true">📔</div>
+      <div class="brand-mark" aria-hidden="true">S</div>
       <h1>Shared Diary Entries</h1>
-      <p class="tagline">A cozy scrapbook for your best photos &amp; memories — kept safe from the messy group chat.</p>
+      <p class="tagline">A quiet, shared place for your best photos, videos &amp; memories — kept out of the messy group chat.</p>
     </header>
 
     <div id="my-journals-card" class="card hidden">
-      <h2>📂 My journals</h2>
+      <h2 class="card-title">MY JOURNALS</h2>
       <ul id="journals-list" class="journals-list"></ul>
     </div>
 
     <div class="card">
-      <h2>✨ Start a new journal</h2>
+      <h2 class="card-title">START A NEW JOURNAL</h2>
       <form id="form-create">
         <label class="field">
           <span>Journal name</span>
-          <input id="create-name" type="text" maxlength="40" placeholder="e.g. Summer 2026 🌞" required>
+          <input id="create-name" type="text" maxlength="40" placeholder="e.g. Summer 2026" required>
         </label>
         <label class="field">
           <span>Your display name</span>
@@ -41,21 +41,21 @@
           <legend>Who can see it?</legend>
           <label class="type-option">
             <input type="radio" name="type" value="shared" checked>
-            <span>💌 Shared<br><small>Invite friends with a link</small></span>
+            <span>Shared<br><small>Invite friends with a link</small></span>
           </label>
           <label class="type-option">
             <input type="radio" name="type" value="private">
-            <span>🔒 Private<br><small>Just for me</small></span>
+            <span>Private<br><small>Just for me</small></span>
           </label>
         </fieldset>
-        <button class="btn btn-primary" type="submit">Create journal</button>
+        <button class="btn btn-primary btn-block" type="submit">Create journal</button>
       </form>
     </div>
 
-    <div class="or-divider"><span>or join one</span></div>
+    <div class="or-divider"><span>OR JOIN ONE</span></div>
 
     <div class="card">
-      <h2>🚪 Join a journal</h2>
+      <h2 class="card-title">JOIN A JOURNAL</h2>
       <form id="form-join">
         <label class="field">
           <span>Room code</span>
@@ -65,37 +65,103 @@
           <span>Your display name</span>
           <input id="join-name" type="text" maxlength="24" placeholder="e.g. Asha" required>
         </label>
-        <button class="btn btn-primary" type="submit">Join journal</button>
+        <button class="btn btn-primary btn-block" type="submit">Join journal</button>
         <p id="join-error" class="error hidden"></p>
       </form>
     </div>
 
-    <footer class="landing-foot">No accounts, no passwords — just a code between friends 💛</footer>
+    <footer class="landing-foot">No accounts, no passwords — just a code between friends.</footer>
   </section>
 
   <!-- ============ Journal screen ============ -->
-  <section id="screen-journal" class="screen hidden">
-    <header class="journal-top">
-      <div class="top-row">
-        <button id="btn-home" class="btn btn-ghost" type="button">← Home</button>
-        <span id="journal-type" class="badge"></span>
-      </div>
-      <h2 id="journal-name"></h2>
-      <p id="members-line" class="members-line"></p>
-      <div class="invite-row">
-        <span class="code-chip">room&nbsp;<b id="journal-code"></b></span>
-        <button id="btn-copy-link" class="btn btn-small" type="button">🔗 Copy Invite Link</button>
-        <button id="btn-switch" class="btn btn-small" type="button">📂 My journals</button>
-      </div>
-    </header>
+  <section id="screen-journal" class="screen screen-journal hidden">
 
-    <button id="btn-throwback" class="btn btn-throwback" type="button">🎲 Random Throwback</button>
+    <!-- Desktop left rail -->
+    <nav class="rail" aria-label="Journal actions">
+      <button class="rail-btn rail-brand js-home" type="button" data-tip="Home" aria-label="Home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="16" height="16"/><path d="M9 15V9h4a2 2 0 0 1 0 4H9"/></svg>
+      </button>
+      <div class="rail-spacer" aria-hidden="true"></div>
+      <button class="rail-btn js-new-entry" type="button" data-tip="New Entry" aria-label="New Entry">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="rail-btn js-switch" type="button" data-tip="My Journals" aria-label="My Journals">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>
+      </button>
+      <button class="rail-btn js-throwback" type="button" data-tip="Random Throwback" aria-label="Random Throwback">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+      </button>
+      <button class="rail-btn js-copy-link" type="button" data-tip="Copy Invite Link" aria-label="Copy Invite Link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></svg>
+      </button>
+    </nav>
 
-    <div class="card entry-form-card">
-      <h2>📝 Add a memory</h2>
+    <!-- Mobile top bar -->
+    <div class="topbar">
+      <button class="topbar-brand js-home" type="button" aria-label="Home">SDE</button>
+    </div>
+
+    <!-- Mobile bottom navigation -->
+    <nav class="bottom-nav" aria-label="Journal actions">
+      <button class="nav-item js-home" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg>
+        <span>Home</span>
+      </button>
+      <button class="nav-item js-switch" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>
+        <span>Journals</span>
+      </button>
+      <button class="nav-fab js-new-entry" type="button" aria-label="New Entry">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="nav-item js-throwback" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+        <span>Throwback</span>
+      </button>
+      <button class="nav-item js-copy-link" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></svg>
+        <span>Share</span>
+      </button>
+    </nav>
+
+    <div class="journal-wrap">
+      <header class="journal-header">
+        <div class="emblem" id="journal-emblem" aria-hidden="true">S</div>
+        <h2 id="journal-name"></h2>
+        <p class="journal-meta" id="journal-meta"></p>
+        <p class="members-line" id="members-line"></p>
+        <span id="journal-type" class="visually-hidden"></span>
+        <span id="journal-code" class="visually-hidden"></span>
+        <div class="action-row">
+          <button class="btn btn-primary js-new-entry" type="button">+ New Entry</button>
+          <button class="btn btn-outline js-copy-link" type="button">Copy Invite Link</button>
+        </div>
+        <div class="filter-tabs" id="filter-tabs" role="tablist">
+          <button type="button" data-filter="all" class="active">All Entries</button>
+          <button type="button" data-filter="media">Media</button>
+          <button type="button" data-filter="reminders">Reminders</button>
+        </div>
+      </header>
+
+      <div id="reminder-banner" class="reminder-banner hidden" role="status"></div>
+
+      <ul id="timeline" class="timeline"></ul>
+      <p id="empty-state" class="empty hidden">Nothing here yet.<br>Post the first memory — future-you will be grateful.</p>
+    </div>
+  </section>
+
+  <!-- ============ Composer modal ============ -->
+  <div id="composer-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="composer-title">
+    <div class="modal-card composer-card">
+      <button class="modal-close" id="btn-close-composer" type="button" aria-label="Close">✕</button>
+      <p class="modal-kicker" id="composer-title">NEW ENTRY</p>
       <form id="form-entry">
         <label class="field">
-          <span>What happened?</span>
+          <span>Author</span>
+          <input id="entry-author" type="text" maxlength="24" placeholder="Your name">
+        </label>
+        <label class="field">
+          <span>Caption</span>
           <textarea id="entry-text" rows="3" maxlength="1000" placeholder="Today we…"></textarea>
         </label>
         <div class="field-row">
@@ -104,34 +170,37 @@
             <input id="entry-date" type="date">
           </label>
           <label class="field">
-            <span>Remind me on <small>(optional)</small></span>
+            <span>Reminder <small>(optional)</small></span>
             <input id="entry-reminder" type="date">
           </label>
         </div>
         <div class="photo-field">
           <input type="file" id="entry-photo" accept="image/*,video/*" multiple class="visually-hidden">
-          <label for="entry-photo" class="photo-label" id="photo-label">📷️ Add photos / video</label>
-          <p class="photo-hint">Up to 5 photos or short videos (15 MB each)</p>
+          <label for="entry-photo" class="photo-label" id="photo-label">Add photos / video</label>
+          <p class="photo-hint">UP TO 5 FILES · 15 MB EACH</p>
           <div id="photo-previews" class="photo-previews"></div>
         </div>
-        <button class="btn btn-primary" type="submit" id="btn-save-entry">Save memory</button>
+        <button class="btn btn-primary btn-block" type="submit" id="btn-save-entry">Post Entry</button>
       </form>
     </div>
+  </div>
 
-    <h2 class="timeline-title">🕰️ Our timeline</h2>
-    <div id="reminder-banner" class="reminder-banner hidden" role="status"></div>
-    <ul id="timeline" class="timeline"></ul>
-    <p id="empty-state" class="empty hidden">Nothing here yet 🌱<br>Add the first memory above — future-you will be grateful.</p>
-  </section>
+  <!-- ============ Entry detail modal ============ -->
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Entry detail">
+    <div class="modal-card detail-card">
+      <button class="modal-close" id="btn-close-detail" type="button" aria-label="Close">✕</button>
+      <div id="detail-body"></div>
+    </div>
+  </div>
 
   <!-- ============ Throwback modal ============ -->
   <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-card">
       <button class="modal-close" id="btn-close-modal" type="button" aria-label="Close">✕</button>
-      <p class="modal-kicker" id="modal-title">✨ A little throwback ✨</p>
+      <p class="modal-kicker" id="modal-title">THROWBACK</p>
       <div id="throwback-body"></div>
       <div class="modal-actions">
-        <button id="btn-another" class="btn btn-primary" type="button">🎲 Another one</button>
+        <button id="btn-another" class="btn btn-primary" type="button">Another one</button>
       </div>
     </div>
   </div>
@@ -146,10 +215,10 @@
   <div id="switcher-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="switcher-title">
     <div class="modal-card">
       <button class="modal-close" id="btn-close-switcher" type="button" aria-label="Close">✕</button>
-      <p class="modal-kicker" id="switcher-title">📂 My journals</p>
+      <p class="modal-kicker" id="switcher-title">MY JOURNALS</p>
       <ul id="switcher-list" class="journals-list"></ul>
       <div class="modal-actions">
-        <button id="btn-new-from-switcher" class="btn btn-primary" type="button">+ New journal</button>
+        <button id="btn-new-from-switcher" class="btn btn-primary" type="button">+ New Journal</button>
       </div>
     </div>
   </div>
