@@ -268,9 +268,10 @@ async function safeAwait(promise) {
 const state = {
   room: "",      // current journal code
   name: "",      // current display name
-  media: [],     // pending files in the add-entry form: { file, kind, previewUrl }
+  media: [],     // pending files in the composer form: { file, kind, previewUrl }
   journal: null, // cached journal object (entries included)
   profile: DB.loadProfile(),
+  filter: "all", // timeline filter tab: all | media | reminders
 };
 
 /* ============ 4. actions ============ */
@@ -357,7 +358,7 @@ async function copyInviteLink() {
   const url = `${location.origin}${location.pathname}?room=${state.room}`;
   try {
     await navigator.clipboard.writeText(url);
-    toast("Invite link copied 💌");
+    toast("Invite link copied");
   } catch {
     const ta = document.createElement("textarea");
     ta.value = url;
@@ -365,12 +366,24 @@ async function copyInviteLink() {
     ta.select();
     try {
       document.execCommand("copy");
-      toast("Invite link copied 💌");
+      toast("Invite link copied");
     } catch {
       toast("Copy failed — link: " + url);
     }
     ta.remove();
   }
+}
+
+/* ---- composer modal ---- */
+
+function openComposer() {
+  $("#entry-author").value = state.name;
+  $("#entry-date").value = todayStr();
+  $("#composer-modal").classList.remove("hidden");
+}
+
+function closeComposer() {
+  $("#composer-modal").classList.add("hidden");
 }
 
 /* ---- journal switching & removal ---- */
@@ -540,7 +553,7 @@ async function handleAddEntry(e) {
   const reminder = $("#entry-reminder").value || null;
 
   if (!text && state.media.length === 0) {
-    toast("Write a little something or add a photo/video 🥺");
+    toast("Write a little something or add a photo/video");
     return;
   }
 
@@ -556,7 +569,7 @@ async function handleAddEntry(e) {
   const saveBtn = $("#btn-save-entry");
   const originalLabel = saveBtn.textContent;
   saveBtn.disabled = true;
-  saveBtn.textContent = "Uploading… ⏳";
+  saveBtn.textContent = "Uploading…";
   try {
     const res = await fetch(`/api/journals/${encodeURIComponent(state.room)}/entries`, {
       method: "POST",
@@ -574,12 +587,13 @@ async function handleAddEntry(e) {
     $("#entry-text").value = "";
     $("#entry-reminder").value = "";
     clearMedia();
+    closeComposer();
     state.journal = await DB.getJournal(state.room);
     renderTimeline();
-    toast("Memory saved 💛");
+    toast("Entry posted");
   } catch (err) {
     console.error(err);
-    toast(`⚠️ ${err.message || "Upload failed — please try again."}`);
+    toast(`${err.message || "Upload failed — please try again."}`);
     /* keep the form filled so nothing is lost */
   } finally {
     saveBtn.disabled = false;
@@ -606,7 +620,7 @@ async function handleDelete(entryId) {
 function openThrowback() {
   const entries = state.journal.entries;
   if (!entries.length) {
-    toast("No memories yet — add one first 🌱");
+    toast("No memories yet — add one first");
     return;
   }
   renderThrowback(entries[Math.floor(Math.random() * entries.length)]);
@@ -661,9 +675,15 @@ async function renderJournalList(listEl, { inModal }) {
     const li = document.createElement("li");
     li.className = "journal-row" + (j.code === state.room ? " current" : "");
     li.dataset.room = j.code;
-    const count = j.entryCount === 1 ? "1 memory" : `${j.entryCount} memories`;
+    const count = j.entryCount === 1 ? "1 entry" : `${j.entryCount} entries`;
+    const initials = (j.name || "S")
+      .split(/\s+/)
+      .map((w) => w[0] || "")
+      .join("")
+      .slice(0, 2)
+      .toUpperCase();
     li.innerHTML = `
-      <span class="journal-row-icon" aria-hidden="true">${j.type === "private" ? "🔒" : "💌"}</span>
+      <span class="journal-row-icon" aria-hidden="true">${initials || "S"}</span>
       <span class="journal-row-info">
         <p class="journal-row-title">${escapeHtml(j.name)}</p>
         <span class="journal-row-meta">
@@ -672,7 +692,7 @@ async function renderJournalList(listEl, { inModal }) {
           <span>· ${count}</span>
         </span>
       </span>
-      <button class="journal-row-remove" data-room="${j.code}" title="Remove this journal" aria-label="Remove ${escapeHtml(j.name)}">🗑</button>`;
+      <button class="journal-row-remove" data-room="${j.code}" title="Remove this journal" aria-label="Remove ${escapeHtml(j.name)}">✕</button>`;
 
     // Clicking the row switches; clicking remove leaves the row alone.
     li.addEventListener("click", async (e) => {
@@ -691,15 +711,42 @@ function renderJournal() {
   const j = state.journal;
   $("#journal-name").textContent = j.name;
   $("#journal-code").textContent = j.code;
-  $("#journal-type").textContent = j.type === "private" ? "🔒 Private" : "💌 Shared";
+  $("#journal-type").textContent = j.type === "private" ? "Private" : "Shared";
+
+  // Circular emblem: first letters of the journal name.
+  const initials = (j.name || "S")
+    .split(/\s+/)
+    .map((w) => w[0] || "")
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  $("#journal-emblem").textContent = initials || "S";
+
+  const count = j.entries.length;
+  $("#journal-meta").textContent =
+    `${j.type === "private" ? "PRIVATE JOURNAL" : "SHARED JOURNAL"} · CODE: ${j.code} · ` +
+    `${count === 1 ? "1 ENTRY" : `${count} ENTRIES`}`;
+
   $("#members-line").textContent =
-    j.members.length > 1 ? `Kept by ${j.members.join(", ")}` : "Just you so far — invite your friends!";
+    j.members.length > 1 ? `Kept by ${j.members.join(", ")}` : "Just you so far — invite your friends";
   $("#entry-date").value = todayStr();
   renderTimeline();
 }
 
 function isDue(entry) {
   return !!entry.reminder && entry.reminder <= todayStr();
+}
+
+/** True if the entry has any visual media (new media array or legacy photo). */
+function entryMediaCount(entry) {
+  return (entry.media ? entry.media.length : 0) + (entry.photo ? 1 : 0);
+}
+
+/** The lead media object for a tile (first image/video, or legacy photo). */
+function entryLeadMedia(entry) {
+  if (entry.media && entry.media.length) return entry.media[0];
+  if (entry.photo) return { mimeType: "image/jpeg", url: entry.photo };
+  return null;
 }
 
 /** Open a photo fullscreen in the lightbox. */
@@ -713,67 +760,130 @@ function closeLightbox() {
   $("#lightbox-img").src = "";
 }
 
+const PLAY_ICON = `<svg viewBox="0 0 12 12"><path d="M2 1.2v9.6l8-4.8z"/></svg>`;
+
 /**
- * Build the media gallery HTML for an entry: a responsive grid of
- * photos (tap-to-view fullscreen) and inline playable videos.
- * Handles the new `media` array plus the legacy single base64 photo.
+ * Timeline tile HTML: media entries show the lead photo/video at natural
+ * aspect ratio with a counter pill; text-only entries render as editorial
+ * quote cards. Captions appear on a hover overlay (desktop) or always
+ * (touch, via CSS).
  */
-function mediaGridHtml(entry) {
-  const parts = [];
-  const items = [];
+function entryTileHtml(entry) {
+  const mediaCount = entryMediaCount(entry);
+  const lead = entryLeadMedia(entry);
+  const isVideoLead = lead && lead.mimeType && lead.mimeType.startsWith("video/");
+  const hasVideo = (entry.media || []).some((m) => m.mimeType && m.mimeType.startsWith("video/"));
 
-  // Legacy single-photo entries (base64) still render as a plain image.
-  if (entry.photo) {
-    parts.push(
-      `<img class="legacy-photo" src="${entry.photo}" alt="Memory photo by ${escapeHtml(entry.author)}" data-lightbox>`
-    );
-  }
-  for (const m of entry.media || []) {
-    items.push(m);
-  }
-
-  if (items.length) {
-    const cls = `media-grid count-${Math.min(items.length, 4)}`;
-    const cells = items
-      .map((m, i) => {
-        if (m.mimeType && m.mimeType.startsWith("video/")) {
-          return `
-            <div class="media-item">
-              <video controls playsinline preload="metadata" src="${m.url}" aria-label="Video ${i + 1}"></video>
-              <span class="media-count">▶ video</span>
-            </div>`;
-        }
-        return `
-          <div class="media-item">
-            <img src="${m.url}" alt="Memory photo ${i + 1} by ${escapeHtml(entry.author)}" loading="lazy" data-lightbox>
-            ${items.length > 1 ? `<span class="media-count">${i + 1}/${items.length}</span>` : ""}
-          </div>`;
-      })
-      .join("");
-    parts.push(`<div class="${cls}">${cells}</div>`);
+  if (lead) {
+    const mediaTag = isVideoLead
+      ? `<video muted playsinline preload="metadata" src="${lead.url}"></video>`
+      : `<img src="${lead.url}" alt="Memory photo by ${escapeHtml(entry.author)}" loading="lazy">`;
+    const snippet = (entry.text || "").slice(0, 90);
+    return `
+      <div class="tile-media">
+        ${mediaTag}
+        ${mediaCount > 1 ? `<span class="media-count">1/${mediaCount}</span>` : ""}
+        ${hasVideo ? `<span class="media-play">${PLAY_ICON}</span>` : ""}
+        <div class="tile-overlay">
+          <span class="ov-author">${escapeHtml(entry.author)}</span>
+          <span class="ov-date">${prettyDate(entry.date)}</span>
+          ${snippet ? `<p class="ov-text">${escapeHtml(snippet)}</p>` : ""}
+        </div>
+      </div>`;
   }
 
-  return parts.join("");
+  // Text-only editorial quote card.
+  return `
+    <p class="tile-quote">${escapeHtml(entry.text || "")}</p>
+    <div class="tile-meta">
+      <span>${escapeHtml(entry.author)}</span>
+      <span>· ${prettyDate(entry.date)}</span>
+      ${
+        entry.reminder
+          ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">REVISIT ${prettyDate(entry.reminder)}</span>`
+          : ""
+      }
+    </div>`;
 }
 
-/** Wire lightbox + video taps inside a freshly rendered container. */
-function wireMediaInteractions(container) {
-  container.querySelectorAll("img[data-lightbox]").forEach((img) => {
-    img.addEventListener("click", () => openLightbox(img.src));
+/** Render the Entry Detail modal for one entry. */
+function openDetail(entry) {
+  const body = $("#detail-body");
+  const mediaCount = entryMediaCount(entry);
+  const items = [];
+
+  if (entry.photo) {
+    items.push({ mimeType: "image/jpeg", url: entry.photo });
+  }
+  for (const m of entry.media || []) items.push(m);
+
+  const mediaHtml = items
+    .map((m) => {
+      if (m.mimeType && m.mimeType.startsWith("video/")) {
+        return `<video controls playsinline preload="metadata" src="${m.url}"></video>`;
+      }
+      return `<img src="${m.url}" alt="Memory photo by ${escapeHtml(entry.author)}" data-lightbox>`;
+    })
+    .join("");
+
+  body.innerHTML = `
+    ${items.length ? `<div class="detail-media">${mediaHtml}</div>` : ""}
+    <div class="detail-info">
+      <p class="detail-meta">${escapeHtml(entry.author)} · ${prettyDate(entry.date)}${
+        mediaCount > 1 ? ` · ${mediaCount} FILES` : ""
+      }</p>
+      <p class="detail-text">${escapeHtml(entry.text || "")}</p>
+      <div class="detail-foot">
+        ${
+          entry.reminder
+            ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">REVISIT ${prettyDate(entry.reminder)}</span>`
+            : ""
+        }
+        <button class="btn-delete" data-id="${entry.id}">Remove</button>
+      </div>
+    </div>`;
+  body.querySelectorAll("img[data-lightbox]").forEach((img) =>
+    img.addEventListener("click", () => openLightbox(img.src))
+  );
+  body.querySelector(".btn-delete").addEventListener("click", () => {
+    closeDetail();
+    handleDelete(entry.id);
   });
+  $("#detail-modal").classList.remove("hidden");
+}
+
+function closeDetail() {
+  $("#detail-modal").classList.add("hidden");
+}
+
+/** Apply the active filter tab and re-render the timeline. */
+function setFilter(filter) {
+  state.filter = filter;
+  document.querySelectorAll("#filter-tabs button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.filter === filter);
+  });
+  renderTimeline();
+}
+
+function entriesPassFilter(entry) {
+  if (state.filter === "media") return entryMediaCount(entry) > 0;
+  if (state.filter === "reminders") return !!entry.reminder;
+  return true; // "all"
 }
 
 function renderTimeline() {
   const j = state.journal;
-  const entries = [...j.entries].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const entries = [...j.entries]
+    .sort((a, b) => (b.date || "").localeCompare(a.date || ""))
+    .filter(entriesPassFilter);
 
   const dueEntries = entries.filter(isDue);
   const banner = $("#reminder-banner");
   if (dueEntries.length) {
     banner.textContent =
       dueEntries.length === 1
-        ? `🔔 Time to revisit a memory! “${prettyDate(dueEntries[0].date)}” by ${dueEntries[0].author} is due today.`
-        : `🔔 ${dueEntries.length} memories are due for a revisit today — scroll down!`;
+        ? `Time to revisit a memory — “${prettyDate(dueEntries[0].date)}” by ${dueEntries[0].author} is due today.`
+        : `${dueEntries.length} memories are due for a revisit today.`;
     banner.classList.remove("hidden");
   } else {
     banner.classList.add("hidden");
@@ -785,62 +895,48 @@ function renderTimeline() {
 
   for (const entry of entries) {
     const li = document.createElement("li");
-    li.className = "entry" + (isDue(entry) ? " entry-due" : "");
-    li.innerHTML = `
-      <div class="entry-head">
-        <span class="entry-author">${escapeHtml(entry.author)}</span>
-        <span class="entry-date">📅 ${prettyDate(entry.date)}</span>
-      </div>
-      ${mediaGridHtml(entry)}
-      <p class="entry-text">${escapeHtml(entry.text || "")}</p>
-      <div class="entry-foot">
-        ${
-          entry.reminder
-            ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">🔔 revisit ${prettyDate(entry.reminder)}</span>`
-            : ""
-        }
-        <button class="btn-delete" data-id="${entry.id}">🗑 remove</button>
-      </div>`;
-    wireMediaInteractions(li);
+    const hasMedia = entryMediaCount(entry) > 0;
+    li.className =
+      "entry " + (hasMedia ? "entry-media" : "entry-text") + (isDue(entry) ? " entry-due" : "");
+    li.dataset.id = entry.id;
+    li.innerHTML = entryTileHtml(entry);
+    // Whole tile opens the detail modal.
+    li.addEventListener("click", (e) => {
+      if (e.target.closest(".btn-delete")) return;
+      openDetail(entry);
+    });
     list.appendChild(li);
   }
-
-  list.querySelectorAll(".btn-delete").forEach((btn) =>
-    btn.addEventListener("click", () => handleDelete(btn.dataset.id))
-  );
 }
 
+/** Throwback reuses the timeline tile + detail rendering. */
 function renderThrowback(entry) {
   $("#throwback-body").innerHTML = "";
   const li = document.createElement("li");
-  li.className = "entry" + (isDue(entry) ? " entry-due" : "");
-  li.innerHTML = `
-    <div class="entry-head">
-      <span class="entry-author">${escapeHtml(entry.author)}</span>
-      <span class="entry-date">📅 ${prettyDate(entry.date)}</span>
-    </div>
-    ${mediaGridHtml(entry)}
-    <p class="entry-text">${escapeHtml(entry.text || "")}</p>
-    <div class="entry-foot">
-      ${
-        entry.reminder
-          ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">🔔 revisit ${prettyDate(entry.reminder)}</span>`
-          : ""
-      }
-    </div>`;
-  wireMediaInteractions(li);
+  const hasMedia = entryMediaCount(entry) > 0;
+  li.className =
+    "entry " + (hasMedia ? "entry-media" : "entry-text") + (isDue(entry) ? " entry-due" : "");
+  li.innerHTML = entryTileHtml(entry);
   $("#throwback-body").appendChild(li);
 }
 
 /* ============ 6. init ============ */
 
+/** Wire a helper action to every element carrying its .js-* class
+ *  (desktop rail, mobile bottom nav, and header buttons share them). */
+function wireAction(selector, handler) {
+  document.querySelectorAll(selector).forEach((el) => el.addEventListener("click", handler));
+}
+
 function wireEvents() {
   $("#form-create").addEventListener("submit", handleCreate);
   $("#form-join").addEventListener("submit", handleJoin);
 
-  $("#btn-home").addEventListener("click", goHome);
-  $("#btn-copy-link").addEventListener("click", copyInviteLink);
-  $("#btn-switch").addEventListener("click", openSwitcher);
+  wireAction(".js-home", () => goHome());
+  wireAction(".js-copy-link", () => copyInviteLink());
+  wireAction(".js-switch", () => openSwitcher());
+  wireAction(".js-throwback", () => openThrowback());
+  wireAction(".js-new-entry", () => openComposer());
 
   $("#btn-close-switcher").addEventListener("click", closeSwitcher);
   $("#btn-new-from-switcher").addEventListener("click", async () => {
@@ -852,10 +948,19 @@ function wireEvents() {
     if (e.target.id === "switcher-modal") closeSwitcher();
   });
 
+  $("#btn-close-composer").addEventListener("click", closeComposer);
+  $("#composer-modal").addEventListener("click", (e) => {
+    if (e.target.id === "composer-modal") closeComposer();
+  });
+
+  $("#btn-close-detail").addEventListener("click", closeDetail);
+  $("#detail-modal").addEventListener("click", (e) => {
+    if (e.target.id === "detail-modal") closeDetail();
+  });
+
   $("#entry-photo").addEventListener("change", handleMediaPick);
   $("#form-entry").addEventListener("submit", handleAddEntry);
 
-  $("#btn-throwback").addEventListener("click", openThrowback);
   $("#btn-close-modal").addEventListener("click", closeThrowback);
   $("#btn-another").addEventListener("click", openThrowback);
   $("#modal").addEventListener("click", (e) => {
@@ -866,11 +971,18 @@ function wireEvents() {
   $("#lightbox").addEventListener("click", (e) => {
     if (e.target.id === "lightbox") closeLightbox();
   });
+
+  document.querySelectorAll("#filter-tabs button").forEach((btn) => {
+    btn.addEventListener("click", () => setFilter(btn.dataset.filter));
+  });
+
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeThrowback();
       closeSwitcher();
       closeLightbox();
+      closeDetail();
+      closeComposer();
     }
   });
 }
@@ -912,4 +1024,8 @@ async function init() {
   $("#create-your-name").focus();
 }
 
-init();
+init().catch((err) => {
+  console.error("App failed to start:", err);
+  // Surface boot failures visibly — a dead app should never fail silently.
+  toast("⚠️ App failed to start — " + (err && err.message ? err.message : err));
+});
