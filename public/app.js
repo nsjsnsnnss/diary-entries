@@ -761,6 +761,68 @@ async function handleCreateModal(e) {
   }
 }
 
+/* ---- join-journal modal (works from any screen) ---- */
+
+/** Open the Join Journal modal; `prefillCode` comes from ?room= links. */
+function openJoinModal(prefillCode = "") {
+  $("#modal-join-code").value = (prefillCode || "").toUpperCase();
+  $("#modal-join-name").value = state.profile.name || state.name || "";
+  const errEl = $("#modal-join-error");
+  errEl.classList.add("hidden");
+  errEl.textContent = "";
+  closeSwitcher();
+  $("#join-modal").classList.remove("hidden");
+  const focusEl = $("#modal-join-name");
+  if (focusEl && prefillCode) focusEl.focus(); // code already filled: type a name
+  else if ($("#modal-join-code")) $("#modal-join-code").focus();
+}
+
+function closeJoinModal() {
+  $("#join-modal").classList.add("hidden");
+}
+
+async function handleJoinModal(e) {
+  e.preventDefault();
+  const code = $("#modal-join-code").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const name = $("#modal-join-name").value.trim();
+  const errEl = $("#modal-join-error");
+
+  const showError = (msg) => {
+    errEl.textContent = msg;
+    errEl.classList.remove("hidden");
+  };
+
+  if (!/^[A-Z0-9]{6}$/.test(code)) {
+    showError("Journal codes are 6 characters — check the code with your friend.");
+    return;
+  }
+  if (!name) {
+    showError("Add your display name so friends know who's posting.");
+    return;
+  }
+
+  const btn = $("#btn-modal-join");
+  btn.disabled = true;
+  btn.textContent = "Joining…";
+  try {
+    const journal = await safeAwait(DB.joinJournal(code, name));
+    if (!journal) {
+      showError("Hmm, we couldn't find a journal with that code 🤔 Double-check it with your friend.");
+      return;
+    }
+    errEl.classList.add("hidden");
+    state.profile.name = name;
+    closeJoinModal();
+    await enterRoom(code, name);
+    toast(`Joined “${journal.name}” 🎉`);
+  } catch {
+    /* toast already shown */
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Join journal";
+  }
+}
+
 async function handleJoin(e) {
   e.preventDefault();
   const code = $("#join-code").value.trim().toUpperCase();
@@ -844,6 +906,10 @@ async function copyText(url, message) {
 }
 
 async function copyInviteLink() {
+  if (!state.room) {
+    toast("Open a journal first — then this copies its invite link.");
+    return;
+  }
   const url = `${location.origin}${location.pathname}?room=${state.room}`;
   await copyText(url, "Invite link copied");
 }
@@ -867,6 +933,78 @@ function toggleTheme() {
 }
 
 /* ---- composer modal ---- */
+
+/**
+ * New Entry from the shared rail / bottom nav: inside a journal it opens
+ * the composer straight away; on the Home feed the user hasn't picked a
+ * journal yet, so a small picker asks which of their journals to post to
+ * (or offers to create/join one first).
+ */
+function openComposerSmart() {
+  if (state.room && state.journal) {
+    openComposer();
+    return;
+  }
+  const rooms = state.profile.rooms || [];
+  if (!rooms.length) {
+    toast("Create or join a journal first, then post your first memory ✨");
+    openCreateModal();
+    return;
+  }
+  openJournalPickerForEntry();
+}
+
+/** Ask which journal a new entry belongs to (Home-feed context). */
+async function openJournalPickerForEntry() {
+  let journals = [];
+  try {
+    journals = await DB.listJournals(state.profile.rooms);
+  } catch {
+    /* offline: fall back to raw codes */
+    journals = state.profile.rooms.map((code) => ({ code, name: code, entryCount: 0, type: "shared", settings: {} }));
+  }
+  if (!journals.length) {
+    toast("Create or join a journal first, then post your first memory ✨");
+    return;
+  }
+
+  const wrap = document.createElement("div");
+  wrap.id = "entry-target-modal";
+  wrap.className = "modal";
+  wrap.setAttribute("role", "dialog");
+  wrap.setAttribute("aria-modal", "true");
+  wrap.innerHTML = `
+    <div class="modal-card">
+      <button class="modal-close" type="button" aria-label="Close">✕</button>
+      <p class="modal-kicker">POST TO WHICH JOURNAL?</p>
+      <ul class="journals-list"></ul>
+    </div>`;
+  const list = wrap.querySelector("ul");
+  for (const j of journals) {
+    const li = document.createElement("li");
+    li.className = "journal-row";
+    li.innerHTML = `
+      <span class="journal-row-icon" aria-hidden="true">${initialsOf(j.name)}</span>
+      <span class="journal-row-info">
+        <p class="journal-row-title">${escapeHtml(j.name)}</p>
+        <span class="journal-row-meta">
+          <span class="badge">${j.type === "private" ? "Private" : "Shared"}</span>
+          <span class="journal-row-code">${j.code}</span>
+        </span>
+      </span>`;
+    li.addEventListener("click", () => {
+      // Enter the journal silently, then open the composer for it.
+      enterRoom(j.code, state.profile.name || state.name || "", {}).then(() => openComposer());
+      wrap.remove();
+    });
+    list.appendChild(li);
+  }
+  wrap.querySelector(".modal-close").addEventListener("click", () => wrap.remove());
+  wrap.addEventListener("click", (e) => {
+    if (e.target === wrap) wrap.remove();
+  });
+  document.body.appendChild(wrap);
+}
 
 function resetComposerState() {
   state.media = [];
@@ -932,7 +1070,8 @@ function closeComposer() {
 
 function openSwitcher() {
   if (!state.profile.rooms.length) {
-    goHome();
+    // No journals yet: offer both paths instead of a dead Home redirect.
+    openCreateModal();
     return;
   }
   renderJournalList($("#switcher-list"), { inModal: true });
@@ -2625,17 +2764,27 @@ function wireEvents() {
   wireAction(".js-copy-link", () => copyInviteLink());
   wireAction(".js-switch", () => openSwitcher());
   wireAction(".js-throwback", () => openThrowback());
-  wireAction(".js-new-entry", () => openComposer());
+  wireAction(".js-new-entry", () => openComposerSmart());
   wireAction(".js-customize", () => openCustomize());
   wireAction(".js-theme", () => toggleTheme());
+  // Shared rail / header buttons.
+  wireAction(".js-new-journal", () => openCreateModal());
+  wireAction(".js-join", () => openJoinModal());
 
   $("#btn-close-switcher").addEventListener("click", closeSwitcher);
   // "+ New Journal" opens the dedicated Create Journal modal from any
   // screen — it used to dump the user on the Home feed where the create
   // form is hidden once they have journals.
   $("#btn-new-from-switcher").addEventListener("click", openCreateModal);
+  $("#btn-join-from-switcher").addEventListener("click", () => openJoinModal());
   $("#switcher-modal").addEventListener("click", (e) => {
     if (e.target.id === "switcher-modal") closeSwitcher();
+  });
+
+  $("#btn-close-join").addEventListener("click", closeJoinModal);
+  $("#form-join-modal").addEventListener("submit", handleJoinModal);
+  $("#join-modal").addEventListener("click", (e) => {
+    if (e.target.id === "join-modal") closeJoinModal();
   });
 
   $("#btn-close-create").addEventListener("click", closeCreateModal);
@@ -2702,6 +2851,9 @@ function wireEvents() {
       closeComments();
       closeCustomize();
       closeCreateModal();
+      closeJoinModal();
+      const picker = document.getElementById("entry-target-modal");
+      if (picker) picker.remove();
     }
   });
 }
@@ -2771,22 +2923,40 @@ async function init() {
     { persist: false }
   );
 
-  // An invite link (?room=CODE) always takes priority: it either
-  // rejoins instantly (if we know this room) or pre-fills the join form.
+  // An invite link (?room=CODE) always takes priority over anything saved
+  // in localStorage — friends' links must land them in the shared journal.
   const room = roomFromUrl();
   if (room) {
     const journal = await DB.getJournal(room).catch(() => null);
     if (journal) {
+      // Already saved locally: just open it.
       if (state.profile.rooms.includes(room)) {
         await enterRoom(room, state.profile.name || "");
         return;
       }
+      // New room + we already have a display name: register as a member
+      // via the join API (this saves the room to the local list too) and
+      // open the journal immediately.
+      const savedName = state.profile.name || "";
+      if (savedName) {
+        try {
+          await DB.joinJournal(room, savedName);
+        } catch {
+          /* join failed (offline/rate-limited) — still open it read-side */
+        }
+        await enterRoom(room, savedName);
+        return;
+      }
+      // New room + no display name yet: open the Join modal pre-filled
+      // with the code so the user just types a name and clicks Join.
       await renderHome();
       showScreen("home");
-      $("#join-code").value = room;
-      $("#join-name").focus();
+      openJoinModal(room);
       return;
     }
+    // The code doesn't match any journal — say so clearly instead of
+    // silently dropping the user on the Home feed.
+    toast("⚠️ That invite link points to a journal we couldn't find — double-check the link.");
   }
 
   // Reopen the journal I had open, so a refresh keeps me in place.

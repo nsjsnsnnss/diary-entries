@@ -22,10 +22,67 @@
 </head>
 <body>
 
+  <!-- ============ Shared app shell: black left rail (desktop) + bottom nav (mobile) ============ -->
+  <!-- Lives outside every screen so it stays visible on the Home Feed and all journal pages. -->
+  <nav class="rail" aria-label="App actions">
+    <button class="rail-btn rail-brand js-home" type="button" data-tip="Home Feed" aria-label="Home Feed">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="16" height="16"/><path d="M9 15V9h4a2 2 0 0 1 0 4H9"/></svg>
+    </button>
+    <div class="rail-spacer" aria-hidden="true"></div>
+    <button class="rail-btn js-new-journal" type="button" data-tip="+ New Journal" aria-label="+ New Journal">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 5h16v14H4z"/><path d="M12 9v6M9 12h6"/></svg>
+    </button>
+    <button class="rail-btn js-join" type="button" data-tip="Join Journal" aria-label="Join Journal">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+    </button>
+    <button class="rail-btn js-new-entry" type="button" data-tip="New Entry" aria-label="New Entry">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button class="rail-btn js-switch" type="button" data-tip="My Journals" aria-label="My Journals">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>
+    </button>
+    <button class="rail-btn js-throwback" type="button" data-tip="Random Throwback" aria-label="Random Throwback">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+    </button>
+    <button class="rail-btn js-customize" type="button" data-tip="Customize Diary" aria-label="Customize Diary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
+    </button>
+    <button class="rail-btn js-theme" type="button" data-tip="Dark / Light Mode" aria-label="Toggle dark mode">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2.1 2.1M17.4 17.4l2.1 2.1M19.5 4.5l-2.1 2.1M6.6 17.4l-2.1 2.1"/></svg>
+    </button>
+    <button class="rail-btn js-copy-link" type="button" data-tip="Copy Invite Link" aria-label="Copy Invite Link">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></svg>
+    </button>
+  </nav>
+
+  <!-- Mobile bottom navigation (shared) -->
+  <nav class="bottom-nav" aria-label="App actions">
+    <button class="nav-item js-home" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg>
+      <span>Home</span>
+    </button>
+    <button class="nav-item js-switch" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>
+      <span>Journals</span>
+    </button>
+    <button class="nav-fab js-new-entry" type="button" aria-label="New Entry">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button class="nav-item js-throwback" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+      <span>Throwback</span>
+    </button>
+    <button class="nav-item js-new-journal" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 5h16v14H4z"/><path d="M12 9v6M9 12h6"/></svg>
+      <span>New Journal</span>
+    </button>
+  </nav>
+
   <!-- ============ Home screen (unified feed + stories bar) ============ -->
   <section id="screen-home" class="screen screen-home hidden">
     <header class="home-header">
       <span class="home-brand">SDE</span>
+      <button class="btn btn-outline btn-small js-join" type="button">Join Journal</button>
       <button class="theme-toggle js-theme" type="button" aria-label="Toggle dark mode" title="Toggle dark mode">
         <span class="theme-toggle-sun" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2.1 2.1M17.4 17.4l2.1 2.1M19.5 4.5l-2.1 2.1M6.6 17.4l-2.1 2.1"/></svg>
@@ -104,68 +161,6 @@
   <!-- ============ Journal screen ============ -->
   <section id="screen-journal" class="screen screen-journal hidden">
 
-    <!-- Desktop left rail -->
-    <nav class="rail" aria-label="Journal actions">
-      <button class="rail-btn rail-brand js-home" type="button" data-tip="Home Feed" aria-label="Home Feed">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="16" height="16"/><path d="M9 15V9h4a2 2 0 0 1 0 4H9"/></svg>
-      </button>
-      <div class="rail-spacer" aria-hidden="true"></div>
-      <button class="rail-btn js-new-entry" type="button" data-tip="New Entry" aria-label="New Entry">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
-      <button class="rail-btn js-switch" type="button" data-tip="My Journals" aria-label="My Journals">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>
-      </button>
-      <button class="rail-btn js-throwback" type="button" data-tip="Random Throwback" aria-label="Random Throwback">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
-      </button>
-      <button class="rail-btn js-customize" type="button" data-tip="Customize Diary" aria-label="Customize Diary">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
-      </button>
-      <button class="rail-btn js-theme" type="button" data-tip="Dark / Light Mode" aria-label="Toggle dark mode">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2.1 2.1M17.4 17.4l2.1 2.1M19.5 4.5l-2.1 2.1M6.6 17.4l-2.1 2.1"/></svg>
-      </button>
-      <button class="rail-btn js-copy-link" type="button" data-tip="Copy Invite Link" aria-label="Copy Invite Link">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></svg>
-      </button>
-    </nav>
-
-    <!-- Mobile top bar -->
-    <div class="topbar">
-      <button class="topbar-brand js-home" type="button" aria-label="Home">SDE</button>
-      <button class="theme-toggle js-theme" type="button" aria-label="Toggle dark mode">
-        <span class="theme-toggle-sun" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2.1 2.1M17.4 17.4l2.1 2.1M19.5 4.5l-2.1 2.1M6.6 17.4l-2.1 2.1"/></svg>
-        </span>
-        <span class="theme-toggle-moon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg>
-        </span>
-      </button>
-    </div>
-
-    <!-- Mobile bottom navigation -->
-    <nav class="bottom-nav" aria-label="Journal actions">
-      <button class="nav-item js-home" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg>
-        <span>Home</span>
-      </button>
-      <button class="nav-item js-switch" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>
-        <span>Journals</span>
-      </button>
-      <button class="nav-fab js-new-entry" type="button" aria-label="New Entry">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
-      <button class="nav-item js-throwback" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
-        <span>Throwback</span>
-      </button>
-      <button class="nav-item js-customize" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
-        <span>Customize</span>
-      </button>
-    </nav>
-
     <div class="journal-wrap">
       <header class="journal-header" id="journal-header">
         <div class="journal-cover" id="journal-cover" aria-hidden="true"></div>
@@ -179,6 +174,7 @@
           <button class="btn btn-primary js-new-entry" type="button">+ New Entry</button>
           <button class="btn btn-outline js-customize" type="button">Customize</button>
           <button class="btn btn-outline js-copy-link" type="button">Copy Invite Link</button>
+          <button class="btn btn-outline js-theme" type="button" aria-label="Toggle dark mode">☾/☀</button>
         </div>
         <div class="filter-tabs" id="filter-tabs" role="tablist">
           <button type="button" data-filter="all" class="active">All Entries</button>
@@ -387,6 +383,26 @@
     <div class="lightbox-sidebar" id="lightbox-sidebar"></div>
   </div>
 
+  <!-- ============ Join Journal modal (room code + display name) ============ -->
+  <div id="join-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="join-modal-title">
+    <div class="modal-card">
+      <button class="modal-close" id="btn-close-join" type="button" aria-label="Close">✕</button>
+      <p class="modal-kicker" id="join-modal-title">JOIN A JOURNAL</p>
+      <form id="form-join-modal">
+        <label class="field">
+          <span>Journal code</span>
+          <input id="modal-join-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters" autocomplete="off" required>
+        </label>
+        <label class="field">
+          <span>Your display name</span>
+          <input id="modal-join-name" type="text" maxlength="24" placeholder="e.g. Asha" required>
+        </label>
+        <p id="modal-join-error" class="error hidden"></p>
+        <button class="btn btn-primary btn-block" type="submit" id="btn-modal-join">Join journal</button>
+      </form>
+    </div>
+  </div>
+
   <!-- ============ Create Journal modal (reachable from any screen) ============ -->
   <div id="create-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="create-modal-title">
     <div class="modal-card">
@@ -424,8 +440,9 @@
       <button class="modal-close" id="btn-close-switcher" type="button" aria-label="Close">✕</button>
       <p class="modal-kicker" id="switcher-title">MY JOURNALS</p>
       <ul id="switcher-list" class="journals-list"></ul>
-      <div class="modal-actions">
+      <div class="modal-actions modal-actions-row">
         <button id="btn-new-from-switcher" class="btn btn-primary" type="button">+ New Journal</button>
+        <button id="btn-join-from-switcher" class="btn btn-outline" type="button">Join Journal</button>
       </div>
     </div>
   </div>

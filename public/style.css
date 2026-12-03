@@ -1067,7 +1067,11 @@ input#join-code {
   .rail { display: flex; }
   .topbar, .bottom-nav { display: none; }
 
+  /* The shared rail overlays every screen, so both the journal wrap and
+   * the home screen clear its 68px column on desktop. */
   .journal-wrap { padding-left: 68px; }
+
+  .screen-home { padding-left: 88px; }
 
   .screen-journal { padding-top: 40px; }
   .screen-journal .journal-header { padding-top: 0; }
@@ -2276,3 +2280,31 @@ img[data-filter="sepia"], video[data-filter="sepia"] { filter: sepia(0.8); }
 
 /* Music hint glyph on text tiles. */
 .entry-text .tile-meta .music-note { color: var(--ink-muted); }
+
+/* ============================================================
+ * Shared app shell: rail on every screen, join modal, header layout.
+ * ============================================================ */
+
+/* Home header now carries three controls (brand, Join, theme). */
+.home-header { gap: 10px; }
+.home-header .btn.js-join { flex-shrink: 0; }
+
+/* Mobile: home screen keeps clear of the fixed bottom nav. */
+.screen-home { padding-bottom: 120px; }
+
+/* Side-by-side action buttons in modal footers (switcher). */
+.modal-actions-row {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.modal-actions-row .btn { flex: 1 1 auto; min-width: 140px; }
+
+/* Join modal code field mirrors the landing page styling. */
+input#modal-join-code {
+  font-family: var(--mono);
+  letter-spacing: 0.34em;
+  text-align: center;
+  text-transform: uppercase;
+}
