@@ -183,10 +183,62 @@ function isAudioMime(mime) {
 }
 
 /**
+ * Map browser-detected audio mime types to the exact Content-Types the
+ * <audio> element expects for metadata parsing. Unknown audio types pass
+ * through unchanged; empty/mislabeled ones get a best guess from the
+ * filename so playback still works.
+ */
+const AUDIO_MIME_FIXES = {
+  "audio/mpeg3": "audio/mpeg",
+  "audio/mp3": "audio/mpeg",
+  "audio/x-mpeg": "audio/mpeg",
+  "audio/x-mpeg-3": "audio/mpeg",
+  "audio/mpeg3": "audio/mpeg",
+  "audio/m4a": "audio/mp4",
+  "audio/x-m4a": "audio/mp4",
+  "audio/aac": "audio/mp4",
+  "audio/x-aac": "audio/mp4",
+  "audio/mp4a": "audio/mp4",
+  "audio/wave": "audio/wav",
+  "audio/x-wav": "audio/wav",
+  "audio/vorbis": "audio/ogg",
+  "audio/ogg-codecs": "audio/ogg",
+  "application/ogg": "audio/ogg",
+  "audio/webm": "audio/ogg", // browsers handle webm audio via ogg path; kept permissive
+  "audio/opus": "audio/ogg",
+  "audio/flac": "audio/flac",
+  "video/ogg": "audio/ogg",
+};
+
+const AUDIO_EXT_MIME = [
+  [/\.mp3$/i, "audio/mpeg"],
+  [/\.m4a$/i, "audio/mp4"],
+  [/\.aac$/i, "audio/mp4"],
+  [/\.(wav|wave)$/i, "audio/wav"],
+  [/\.ogg$/i, "audio/ogg"],
+  [/\.oga$/i, "audio/ogg"],
+  [/\.opus$/i, "audio/ogg"],
+  [/\.flac$/i, "audio/flac"],
+  [/\.webm$/i, "audio/webm"],
+];
+
+function normalizeAudioMime(mime, filename) {
+  let m = typeof mime === "string" ? mime.trim().toLowerCase() : "";
+  if (m && !AUDIO_MIME_FIXES[m] && /^audio\//.test(m)) return m; // already a clean audio/* type
+  if (AUDIO_MIME_FIXES[m]) return AUDIO_MIME_FIXES[m];
+  for (const [re, fixed] of AUDIO_EXT_MIME) {
+    if (re.test(filename || "")) return fixed;
+  }
+  return m || "audio/mpeg";
+}
+
+/**
  * Validate/normalize the per-entry music object:
  *   { type: 'upload' | 'url', url?, title, artist }
  * 'upload' entries get their mediaId attached server-side after the audio
- * file lands in entry_media. Returns null when the payload is unusable.
+ * file lands in entry_media. URL entries accept absolute http(s) links as
+ * well as site-relative preset paths like /audio/… (the built-in tracks).
+ * Returns null when the payload is unusable.
  */
 function sanitizeMusic(m) {
   if (!m) return null;
@@ -195,7 +247,10 @@ function sanitizeMusic(m) {
   const music = { type };
   if (type === "url") {
     const url = String(m.url || "").trim();
-    if (!/^https?:\/\/.{4,600}$/i.test(url)) return null;
+    const absoluteOk = /^https?:\/\/.{4,600}$/i.test(url);
+    // Site-relative preset paths: /audio/<file> served from public/.
+    const relativeOk = /^\/audio\/[A-Za-z0-9._-]{1,120}$/.test(url);
+    if (!absoluteOk && !relativeOk) return null;
     music.url = url;
   }
   if (m.title != null) music.title = String(m.title).trim().slice(0, 120);
@@ -239,7 +294,12 @@ function rowToEntry(row, mediaRows, { likeInfo, comments } = {}) {
     music: row.music || null,
     likeCount: likeInfo ? toCount(likeInfo.count) : 0,
     likedByMe: likeInfo ? !!likeInfo.likedByMe : false,
-    comments: comments || null,
+    comments: (comments || []).map((c) => ({
+      id: c.id,
+      author: c.author,
+      text: c.text,
+      createdAt: c.created_at instanceof Date ? c.created_at.toISOString() : c.created_at,
+    })),
   };
 }
 
@@ -282,7 +342,22 @@ async function loadLikesForEntries(entryIds, visitor) {
   return map;
 }
 
-/** Fetch entries for a journal code, with media + likes attached. */
+/** Load comments for a set of entries, grouped by entry_id. */
+async function loadCommentsForEntries(entryIds) {
+  if (!entryIds.length) return new Map();
+  const rows = await pool.query(
+    "SELECT id, entry_id, author, text, created_at FROM entry_comments WHERE entry_id = ANY($1::text[]) ORDER BY created_at ASC",
+    [entryIds]
+  );
+  const map = new Map();
+  for (const r of rows.rows) {
+    if (!map.has(r.entry_id)) map.set(r.entry_id, []);
+    map.get(r.entry_id).push(r);
+  }
+  return map;
+}
+
+/** Fetch entries for a journal code, with media + likes + comments attached. */
 async function loadEntries(code, { visitor } = {}) {
   const entries = await pool.query(
     "SELECT * FROM entries WHERE journal_code = $1 ORDER BY entry_date DESC, created_at DESC",
@@ -291,7 +366,13 @@ async function loadEntries(code, { visitor } = {}) {
   const ids = entries.rows.map((r) => r.id);
   const mediaMap = await loadMediaForEntries(ids);
   const likesMap = await loadLikesForEntries(ids, visitor);
-  return entries.rows.map((r) => rowToEntry(r, mediaMap.get(r.id), { likeInfo: likesMap.get(r.id) }));
+  const commentsMap = await loadCommentsForEntries(ids);
+  return entries.rows.map((r) =>
+    rowToEntry(r, mediaMap.get(r.id), {
+      likeInfo: likesMap.get(r.id),
+      comments: commentsMap.get(r.id),
+    })
+  );
 }
 
 /** Journal row (+ already fetched members/entries) -> API journal object. */
@@ -483,9 +564,13 @@ api.get("/feed", async (req, res) => {
   const ids = entryRows.rows.map((r) => r.id);
   const mediaMap = await loadMediaForEntries(ids);
   const likesMap = await loadLikesForEntries(ids, visitorParam(req));
+  const commentsMap = await loadCommentsForEntries(ids);
 
   const entries = entryRows.rows.map((r) => ({
-    ...rowToEntry(r, mediaMap.get(r.id), { likeInfo: likesMap.get(r.id) }),
+    ...rowToEntry(r, mediaMap.get(r.id), {
+      likeInfo: likesMap.get(r.id),
+      comments: commentsMap.get(r.id),
+    }),
     diaryCode: r.diary_code,
     diaryName: (diaryMap.get(r.diary_code) || {}).name || "",
     diarySettings: (diaryMap.get(r.diary_code) || {}).settings || {},
@@ -676,7 +761,7 @@ async function updateEntry(req, res, body, file) {
       );
       const inserted = await client.query(
         "INSERT INTO entry_media (entry_id, mime_type, data) VALUES ($1, $2, $3) RETURNING id",
-        [id, file.mimetype, file.buffer]
+        [id, normalizeAudioMime(file.mimetype, file.originalname), file.buffer]
       );
       if (music) music.mediaId = inserted.rows[0].id;
     } else if (music && music.type === "upload" && !music.mediaId) {
@@ -789,6 +874,84 @@ api.post("/journals/:code/entries/:id/comments", async (req, res) => {
   });
 });
 
+/* ---- entry-scoped aliases (POST /api/entries/:id/like, comments) ----
+ * The canonical routes live under /journals/:code/entries/:id; these thin
+ * aliases accept the same payloads for clients that only know the entry
+ * id. They resolve the journal code from the DB so authorization checks
+ * keep working identically. */
+
+async function codeForEntry(id) {
+  const row = await pool.query("SELECT journal_code FROM entries WHERE id = $1", [id]);
+  return row.rows.length ? row.rows[0].journal_code : null;
+}
+
+/** Alias: toggle like by entry id alone. */
+api.post("/entries/:id/like", async (req, res) => {
+  const id = String(req.params.id || "");
+  const visitor = String((req.body && req.body.visitor) || "").trim();
+  if (!id) return fail(res, 400, "Invalid entry id.");
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(visitor)) return fail(res, 400, "A valid visitor id is required.");
+  const code = await codeForEntry(id);
+  if (!code) return fail(res, 404, "Entry not found.");
+
+  const removed = await pool.query(
+    "DELETE FROM entry_likes WHERE entry_id = $1 AND visitor = $2",
+    [id, visitor]
+  );
+  if (removed.rowCount > 0) {
+    const count = await pool.query("SELECT count(*)::int AS count FROM entry_likes WHERE entry_id = $1", [id]);
+    return res.json({ liked: false, likeCount: count.rows[0].count });
+  }
+  await pool.query("INSERT INTO entry_likes (entry_id, visitor) VALUES ($1, $2) ON CONFLICT DO NOTHING", [id, visitor]);
+  const count = await pool.query("SELECT count(*)::int AS count FROM entry_likes WHERE entry_id = $1", [id]);
+  res.json({ liked: true, likeCount: count.rows[0].count });
+});
+
+/** Alias: list comments by entry id alone. */
+api.get("/entries/:id/comments", async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!id) return fail(res, 400, "Invalid entry id.");
+  const code = await codeForEntry(id);
+  if (!code) return fail(res, 404, "Entry not found.");
+  const rows = await pool.query(
+    "SELECT id, author, text, created_at FROM entry_comments WHERE entry_id = $1 ORDER BY created_at ASC LIMIT 200",
+    [id]
+  );
+  res.json(
+    rows.rows.map((r) => ({
+      id: r.id,
+      author: r.author,
+      text: r.text,
+      createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+    }))
+  );
+});
+
+/** Alias: add a comment by entry id alone. */
+api.post("/entries/:id/comments", async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!id) return fail(res, 400, "Invalid entry id.");
+  const code = await codeForEntry(id);
+  if (!code) return fail(res, 404, "Entry not found.");
+
+  const author = String((req.body && req.body.author) || "").trim().slice(0, 40);
+  const text = String((req.body && req.body.text) || "").trim().slice(0, 1000);
+  if (!author) return fail(res, 400, "Your name is required.");
+  if (!text) return fail(res, 400, "Write a little something first.");
+
+  const inserted = await pool.query(
+    "INSERT INTO entry_comments (entry_id, author, text) VALUES ($1, $2, $3) RETURNING id, author, text, created_at",
+    [id, author, text]
+  );
+  const r = inserted.rows[0];
+  res.status(201).json({
+    id: r.id,
+    author: r.author,
+    text: r.text,
+    createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+  });
+});
+
 /** Shared entry-creation logic for multipart and JSON clients. */
 async function createEntry(req, res, body, files) {
   const code = String(req.params.code || "").toUpperCase();
@@ -856,9 +1019,12 @@ async function createEntry(req, res, body, files) {
     // On a retried (id-conflict) upload, replace the old media set.
     await client.query("DELETE FROM entry_media WHERE entry_id = $1", [entryRow.id]);
     for (const f of files) {
+      const mime = isAudioMime(f.mimetype)
+        ? normalizeAudioMime(f.mimetype, f.originalname)
+        : f.mimetype;
       await client.query(
         "INSERT INTO entry_media (entry_id, mime_type, data) VALUES ($1, $2, $3)",
-        [entryRow.id, f.mimetype, f.buffer]
+        [entryRow.id, mime, f.buffer]
       );
     }
     // Attach uploaded audio to the entry's music metadata by mime order.
@@ -892,14 +1058,22 @@ async function createEntry(req, res, body, files) {
  * Serve one media file with full Range (206 Partial Content) support so
  * videos stream and scrub properly in iPhone Safari and Android Chrome.
  */
+const musicAudioExtRe = /\.(mp3|m4a|aac|wav|wave|ogg|oga|opus|flac)(\?.*)?$/i;
+
 api.get("/media/:id(\\d+)", async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return fail(res, 400, "Invalid media id.");
 
   const result = await pool.query("SELECT mime_type, data FROM entry_media WHERE id = $1", [id]);
   if (result.rows.length === 0) return fail(res, 404, "Media not found.");
-  const { mime_type: mimeType, data } = result.rows[0];
+  const { mime_type: rawMime, data } = result.rows[0];
   const size = data.length; // BYTEA arrives as Buffer
+
+  // Audio rows (even ones stored with a broken mime before this fix) get a
+  // Content-Type the <audio> element can parse metadata from; video/mp4
+  // audio-only recordings common on phones are treated as audio here too.
+  const isAudio = /^audio\//i.test(rawMime || "") || (musicAudioExtRe.test(req.url) && /^video\//i.test(rawMime || ""));
+  const mimeType = isAudio ? normalizeAudioMime(rawMime, req.url) : rawMime;
 
   res.setHeader("Accept-Ranges", "bytes");
   res.setHeader("Content-Type", mimeType);

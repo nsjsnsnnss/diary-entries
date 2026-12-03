@@ -242,10 +242,15 @@
             <p id="music-file-name" class="music-file-name"></p>
           </div>
           <div id="music-url-panel" class="hidden">
+            <div class="field">
+              <span>Built-in tracks</span>
+              <div class="preset-tracks" id="preset-tracks"></div>
+            </div>
             <label class="field">
               <span>Audio URL</span>
               <input id="music-url" type="text" placeholder="https://…/song.mp3" inputmode="url">
             </label>
+            <p class="photo-hint">PASTE A DIRECT AUDIO FILE LINK (.MP3 / .M4A / .WAV / .OGG)</p>
           </div>
           <div class="field-row">
             <label class="field">
@@ -282,8 +287,8 @@
     </div>
   </div>
 
-  <!-- ============ Entry detail modal ============ -->
-  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Entry detail">
+  <!-- ============ Post detail modal (full post: carousel, action bar, music, comments) ============ -->
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Post detail">
     <div class="modal-card detail-card">
       <button class="modal-close" id="btn-close-detail" type="button" aria-label="Close">✕</button>
       <div id="detail-body"></div>
@@ -380,6 +385,37 @@
     <button class="lightbox-close" id="btn-close-lightbox" type="button" aria-label="Close">✕</button>
     <div class="lightbox-stage" id="lightbox-stage"></div>
     <div class="lightbox-sidebar" id="lightbox-sidebar"></div>
+  </div>
+
+  <!-- ============ Create Journal modal (reachable from any screen) ============ -->
+  <div id="create-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="create-modal-title">
+    <div class="modal-card">
+      <button class="modal-close" id="btn-close-create" type="button" aria-label="Close">✕</button>
+      <p class="modal-kicker" id="create-modal-title">CREATE A JOURNAL</p>
+      <form id="form-create-modal">
+        <label class="field">
+          <span>Journal name</span>
+          <input id="modal-create-name" type="text" maxlength="40" placeholder="e.g. Summer 2026" required>
+        </label>
+        <label class="field">
+          <span>Your display name</span>
+          <input id="modal-create-your-name" type="text" maxlength="24" placeholder="e.g. Mia" required>
+        </label>
+        <fieldset class="type-picker">
+          <legend>Who can see it?</legend>
+          <label class="type-option">
+            <input type="radio" name="modal-type" value="shared" checked>
+            <span>Shared<br><small>Invite friends with a link</small></span>
+          </label>
+          <label class="type-option">
+            <input type="radio" name="modal-type" value="private">
+            <span>Private<br><small>Just for me</small></span>
+          </label>
+        </fieldset>
+        <p id="modal-create-error" class="error hidden"></p>
+        <button class="btn btn-primary btn-block" type="submit" id="btn-modal-create">Create journal</button>
+      </form>
+    </div>
   </div>
 
   <!-- ============ Journal switch modal ============ -->

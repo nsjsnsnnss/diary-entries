@@ -418,6 +418,32 @@ const FILTERS = [
   { id: "sepia", label: "Sepia" },
 ];
 
+/* Four built-in, always-playable ambient loops bundled in public/audio/.
+ * Picked with one tap from the composer's Link tab. */
+const PRESET_TRACKS = [
+  { url: "/audio/golden-hour-loop.wav", title: "Golden Hour", artist: "SDE Ambient" },
+  { url: "/audio/midnight-rain-loop.wav", title: "Midnight Rain", artist: "SDE Ambient" },
+  { url: "/audio/ocean-static-loop.wav", title: "Ocean Static", artist: "SDE Ambient" },
+  { url: "/audio/paper-hearts-loop.wav", title: "Paper Hearts", artist: "SDE Ambient" },
+];
+
+/** Direct-audio-file check for pasted links. A webpage (YouTube, Spotify,
+ *  etc.) link fails this and gets a clear validation toast. */
+const AUDIO_EXT_RE = /\.(mp3|m4a|aac|wav|wave|ogg|oga|opus|flac)(\?.*)?$/i;
+const PAGE_LINK_RE = /^https?:\/\/(www\.)?(youtube\.com|youtu\.be|spotify\.com|soundcloud\.com|music\.apple\.com|tidal\.com|bandcamp\.com|pandora\.com|deezer\.com|instagram\.com|facebook\.com|twitter\.com|x\.com|tiktok\.com)/i;
+
+function validateAudioUrl(url) {
+  if (/^\/audio\/[A-Za-z0-9._-]+$/.test(url)) return null; // built-in preset
+  if (!/^https?:\/\//i.test(url)) return "That link doesn't start with http:// or https://";
+  if (PAGE_LINK_RE.test(url)) {
+    return "That's a webpage link, not an audio file — right-click the song file and copy its direct link (ending in .mp3, .m4a, .wav or .ogg).";
+  }
+  if (!AUDIO_EXT_RE.test(url)) {
+    return "That link doesn't look like a direct audio file — it should end in .mp3, .m4a, .wav or .ogg. YouTube/Spotify pages can't be played here.";
+  }
+  return null;
+}
+
 /** Initials for avatar fallbacks (letters only, so "Summer 2026" -> "Su"). */
 function initialsOf(name) {
   const letters = (name || "")
@@ -497,8 +523,23 @@ const AudioManager = {
     el.volume = 1;
     el.muted = false;
     el.addEventListener("error", () => {
-      toast("⚠️ Couldn't load that song — check the file or link.");
+      const code = el.error && el.error.code;
+      // code 4 (MEDIA_ERR_SRC_NOT_SUPPORTED) fires when the source can't be
+      // decoded or the mime type is wrong; 1/2 are loading/network issues.
+      toast(
+        code === 4
+          ? "⚠️ That song's format couldn't be played — try an MP3, M4A, WAV or OGG file."
+          : "⚠️ Couldn't load that song — check the file or link."
+      );
       this.stop();
+    });
+    // Duration arrives with metadata; push it into the time label right
+    // away so the player never idles at 0:00 / 0:00.
+    el.addEventListener("loadedmetadata", () => {
+      if (this._ui && this._ui.timeLabel) {
+        const dur = el.duration && isFinite(el.duration) ? el.duration : 0;
+        this._ui.timeLabel.textContent = `${fmtTime(el.currentTime)} / ${fmtTime(dur)}`;
+      }
     });
     document.body.appendChild(el);
     this.el = el;
@@ -574,8 +615,12 @@ const AudioManager = {
       btn.classList.add("playing");
       btn.innerHTML = ICONS.pause;
     }
-    const panelBtn = document.querySelector(`.action-btn[data-action="music"][data-music-key="${CSS.escape(this.currentKey || "")}"]`);
-    if (panelBtn) panelBtn.classList.add("playing");
+    if (this.currentKey) {
+      const panelBtn = document.querySelector(
+        `.bar-btn[data-action="music"][data-music-key="${CSS.escape(this.currentKey)}"]`
+      );
+      if (panelBtn) panelBtn.classList.add("playing");
+    }
     this._bindUi(ui);
   },
 
@@ -584,7 +629,7 @@ const AudioManager = {
       b.classList.remove("playing");
       b.innerHTML = ICONS.play;
     });
-    document.querySelectorAll(".action-btn.playing").forEach((b) => b.classList.remove("playing"));
+    document.querySelectorAll(".bar-btn.playing").forEach((b) => b.classList.remove("playing"));
     this._ui = null;
     clearInterval(this._uiUpdater);
     this._uiUpdater = null;
@@ -659,6 +704,61 @@ async function handleCreate(e) {
   }
   state.profile.name = name;
   await enterRoom(code, name, { fresh: true });
+}
+
+/* ---- create-journal modal (works from any screen) ---- */
+
+function openCreateModal() {
+  const p = state.profile;
+  $("#modal-create-name").value = "";
+  $("#modal-create-your-name").value = p.name || "";
+  $("#modal-create-error").classList.add("hidden");
+  $("#modal-create-error").textContent = "";
+  closeSwitcher();
+  $("#create-modal").classList.remove("hidden");
+  const first = $("#modal-create-name");
+  if (first) first.focus();
+}
+
+function closeCreateModal() {
+  $("#create-modal").classList.add("hidden");
+}
+
+async function handleCreateModal(e) {
+  e.preventDefault();
+  const jname = $("#modal-create-name").value.trim();
+  const name = $("#modal-create-your-name").value.trim();
+  const type = document.querySelector("input[name=modal-type]:checked").value;
+  const errEl = $("#modal-create-error");
+
+  if (!jname) {
+    errEl.textContent = "Give your journal a name first.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+  if (!name) {
+    errEl.textContent = "Add your display name so friends know who's posting.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+
+  const btn = $("#btn-modal-create");
+  btn.disabled = true;
+  btn.textContent = "Creating…";
+  try {
+    const code = makeRoomCode();
+    await safeAwait(DB.createJournal({ name: jname, code, type, author: name }));
+    state.profile.name = name;
+    closeCreateModal();
+    // enterRoom saves the journal to the local rooms list, renders it and
+    // switches to the journal screen.
+    await enterRoom(code, name, { fresh: true });
+  } catch {
+    /* toast already shown */
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Create journal";
+  }
 }
 
 async function handleJoin(e) {
@@ -1056,6 +1156,29 @@ function setMusicSourceTab(source) {
     $("#music-file-name").textContent = "";
     $("#music-url").value = "";
   }
+  if (source === "url") renderPresetTracks();
+}
+
+/** One-tap built-in track chips in the composer's Link tab. */
+function renderPresetTracks() {
+  const wrap = $("#preset-tracks");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const currentUrl = ($("#music-url").value || "").trim();
+  for (const t of PRESET_TRACKS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "preset-track" + (currentUrl === t.url ? " active" : "");
+    btn.innerHTML = `<span class="preset-track-title">${escapeHtml(t.title)}</span><span class="preset-track-artist">${escapeHtml(t.artist)}</span>`;
+    btn.addEventListener("click", () => {
+      $("#music-url").value = t.url;
+      $("#music-title").value = t.title;
+      $("#music-artist").value = t.artist;
+      renderPresetTracks();
+      toast(`♪ ${t.title} selected`);
+    });
+    wrap.appendChild(btn);
+  }
 }
 
 async function handleAudioPick(e) {
@@ -1174,8 +1297,9 @@ async function handleSaveEntry(e) {
   } else if (state.musicSource === "url") {
     const url = $("#music-url").value.trim();
     if (url) {
-      if (!/^https?:\/\/.{4,600}$/i.test(url)) {
-        toast("That audio link doesn't look right — it should start with http(s)://");
+      const problem = validateAudioUrl(url);
+      if (problem) {
+        toast(problem);
         return;
       }
       music = { type: "url", url, title, artist };
@@ -1311,26 +1435,117 @@ async function toggleLikeFor(entry, code) {
     const result = await DB.toggleLike(code || state.room, entry.id);
     entry.likeCount = result.likeCount;
     entry.likedByMe = result.liked;
+    // Update every rendered copy of this entry (feed card + detail modal).
     document.querySelectorAll(
-      `.action-btn[data-action="like"][data-entry="${CSS.escape(entry.id)}"]`
+      `.bar-btn[data-action="like"][data-entry="${CSS.escape(entry.id)}"]`
     ).forEach((btn) => {
-      btn.classList.toggle("active", result.liked);
-      const countEl = btn.querySelector(".action-count");
-      if (countEl) countEl.textContent = result.likeCount > 0 ? String(result.likeCount) : "";
+      btn.classList.toggle("liked", result.liked);
+      btn.setAttribute("aria-pressed", String(result.liked));
     });
     document.querySelectorAll(
-      `.post[data-entry="${CSS.escape(entry.id)}"] .post-like-count`
+      `.post[data-entry="${CSS.escape(entry.id)}"] [data-like-count], .detail-card .post[data-entry="${CSS.escape(entry.id)}"] [data-like-count], #throwback-body .post[data-entry="${CSS.escape(entry.id)}"] [data-like-count]`
     ).forEach((el) => {
       el.textContent = result.likeCount > 0
         ? `${result.likeCount} like${result.likeCount === 1 ? "" : "s"}`
-        : "";
+        : "0 likes";
     });
+    // Keep any cached copies in sync so re-renders match.
+    for (const list of [state.journal && state.journal.entries, state.feed && state.feed.entries]) {
+      if (!list) continue;
+      const cached = list.find((x) => x.id === entry.id);
+      if (cached) {
+        cached.likeCount = result.likeCount;
+        cached.likedByMe = result.liked;
+      }
+    }
   } catch (err) {
     toast("⚠️ Couldn't save that like — try again.");
   }
 }
 
+/** Post a comment straight from the inline form on a card / modal. */
+async function handleInlineComment(entry, code, cardEl, e) {
+  const form = e.target;
+  const input = form.querySelector(".inline-comment-input");
+  const text = (input.value || "").trim();
+  if (!text) {
+    input.focus();
+    return;
+  }
+  let author = state.name || state.profile.name || "";
+  if (!author) {
+    author = prompt("What's your name? (used for your comments)") || "";
+    if (!author) return;
+    state.name = author;
+    state.profile.name = author;
+    DB.saveProfile();
+  }
+  const postBtn = form.querySelector(".inline-comment-post");
+  if (postBtn) postBtn.disabled = true;
+  try {
+    const created = await safeAwait(DB.addComment(code || state.room, entry.id, { author, text }));
+    entry.comments = entry.comments || [];
+    entry.comments.push(created);
+    input.value = "";
+    refreshInlineComments(entry);
+    // Keep cached copies in sync.
+    for (const list of [state.journal && state.journal.entries, state.feed && state.feed.entries]) {
+      if (!list) continue;
+      const cached = list.find((x) => x.id === entry.id);
+      if (cached && cached !== entry) {
+        cached.comments = cached.comments || [];
+        cached.comments.push(created);
+      }
+    }
+  } catch {
+    /* toast already shown */
+  } finally {
+    if (postBtn) postBtn.disabled = false;
+  }
+}
+
+/** Re-render the inline comment sections for every copy of an entry. */
+function refreshInlineComments(entry) {
+  const comments = entry.comments || [];
+  document.querySelectorAll(
+    `.post[data-entry="${CSS.escape(entry.id)}"] [data-comments], #detail-body .post[data-entry="${CSS.escape(entry.id)}"] [data-comments], #throwback-body [data-comments]`
+  ).forEach((wrap) => {
+    const card = wrap.closest(".post");
+    const code = card ? (card.querySelector(".bar-btn[data-code]") ? card.querySelector(".bar-btn[data-code]").dataset.code : state.room) : state.room;
+    const form = wrap.querySelector(".inline-comment-form");
+    const tmp = document.createElement("div");
+    tmp.innerHTML = inlineCommentsHtml(entry, code, {});
+    const newWrap = tmp.querySelector("[data-comments]");
+    // Preserve the current draft while swapping the comment list.
+    const draft = form && form.querySelector(".inline-comment-input") ? form.querySelector(".inline-comment-input").value : "";
+    wrap.innerHTML = newWrap.innerHTML;
+    if (wrap.querySelector(".inline-comment-input")) wrap.querySelector(".inline-comment-input").value = draft;
+    const newForm = wrap.querySelector(".inline-comment-form");
+    if (newForm) {
+      newForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        handleInlineComment(entry, code, card, e);
+      });
+    }
+  });
+}
+
 async function openComments(entry, code) {
+  // The comment bubble focuses the inline "Add a comment…" input that
+  // already sits under every post (card, detail modal, throwback) so the
+  // user types right on the post. The expanded thread modal stays
+  // available for older wiring.
+  const card = document.querySelector(
+    `.post[data-entry="${CSS.escape(entry.id)}"]`
+  );
+  if (card) {
+    const input = card.querySelector(".inline-comment-input");
+    if (input) {
+      input.focus();
+      input.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+  }
   state.commentsFor = { code: code || state.room, entryId: entry.id, entry };
   $("#comment-author").value = state.name || "";
   $("#comment-text").value = "";
@@ -1412,6 +1627,7 @@ async function openThrowback() {
     return;
   }
   const entry = entries[Math.floor(Math.random() * entries.length)];
+  const throwCode = entry.diaryCode || state.room;
   renderThrowback(entry);
   $("#modal").classList.remove("hidden");
 
@@ -1422,7 +1638,7 @@ async function openThrowback() {
     const progressFill = document.querySelector("#throwback-body .music-progress-fill");
     const progressBar = document.querySelector("#throwback-body .music-progress-bar");
     const timeLabel = document.querySelector("#throwback-body .music-time");
-    await AudioManager.play("throwback:" + entry.id, src, {
+    await AudioManager.play(throwCode + ":" + entry.id, src, {
       playBtn,
       progressFill,
       progressBar,
@@ -1765,7 +1981,7 @@ function isDue(entry) {
 }
 
 /** Build one feed post card element for an entry. */
-function buildPostCard(entry, { code, diary } = {}) {
+function buildPostCard(entry, { code, diary, inModal = false } = {}) {
   const el = document.createElement("article");
   el.className = "post";
   el.dataset.entry = entry.id;
@@ -1806,44 +2022,90 @@ function buildPostCard(entry, { code, diary } = {}) {
     ? `<div class="post-media-wrap">${carouselHtml(entry, items)}</div>`
     : "";
 
-  // Music mini player.
-  const musicHtml = entry.music
-    ? musicBarHtml(entry)
-    : "";
-
   const captionFont = s.font || "";
   const captionColor = s.textColor || "";
-  const caption = entry.text
-    ? `<p class="post-caption" ${captionFont ? `data-font="${captionFont}"` : ""} ${captionColor ? `style="color:${captionColor}"` : ""}>${escapeHtml(entry.text)}</p>`
-    : "";
-
   const likeCount = entry.likeCount || 0;
-  const commentCount = entry.comments ? entry.comments.length : 0;
+  const comments = entry.comments || [];
 
-  const footHtml = `
-    <div class="post-foot">
-      <span class="post-like-count">${likeCount ? `${likeCount} like${likeCount === 1 ? "" : "s"}` : ""}</span>
-      <span class="post-comment-hint" data-action="comment">COMMENTS${commentCount ? ` (${commentCount})` : ""}</span>
-      ${entry.reminder
-        ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">REVISIT ${prettyDate(entry.reminder)}</span>`
-        : ""}
-    </div>`;
-
+  // Horizontal Instagram-style action bar sits directly below the image
+  // and above the caption. Music player follows when a song is attached.
   el.innerHTML = `
     ${topHtml}
     ${mediaHtml}
-    <div class="post-body-row">
-      <div class="post-main">
-        ${musicHtml}
-        ${caption}
-        ${footHtml}
-        ${stickers.length ? stickerLayerHtml(stickers) : ""}
-      </div>
-      ${actionPanelHtml(entry)}
+    ${actionBarHtml(entry, effectiveCode)}
+    <div class="post-main">
+      <p class="post-like-count${inModal ? " modal-like-count" : ""}" data-like-count>${likeCount ? `${likeCount} like${likeCount === 1 ? "" : "s"}` : ""}</p>
+      <p class="post-caption" ${captionFont ? `data-font="${captionFont}"` : ""} ${captionColor ? `style="color:${captionColor}"` : ""}><span class="caption-author">${escapeHtml(entry.author)}</span>${entry.text ? " " + escapeHtml(entry.text) : ""}</p>
+      ${entry.music ? musicBarHtml(entry) : ""}
+      ${entry.reminder ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">REVISIT ${prettyDate(entry.reminder)}</span>` : ""}
+      ${inlineCommentsHtml(entry, effectiveCode, { inModal })}
+      ${stickers.length ? stickerLayerHtml(stickers) : ""}
     </div>`;
 
   wirePostCard(el, entry, effectiveCode);
   return el;
+}
+
+/** Horizontal Instagram-style action bar (below image, above caption). */
+function actionBarHtml(entry, code) {
+  const liked = entry.likedByMe;
+  const hasMusic = !!musicSource(entry);
+  const attrs = `data-entry="${entry.id}" data-code="${code}"`;
+  return `
+    <div class="post-action-bar">
+      <div class="action-bar-left">
+        <button type="button" class="bar-btn${liked ? " liked" : ""}" data-action="like" ${attrs} aria-label="Like" aria-pressed="${liked}" title="Like">
+          ${ICONS.heart}
+        </button>
+        <button type="button" class="bar-btn" data-action="comment" ${attrs} aria-label="Comment" title="Comment">
+          ${ICONS.comment}
+        </button>
+        ${hasMusic ? `
+        <button type="button" class="bar-btn music-btn" data-action="music" ${attrs} data-music-key="${CSS.escape(code + ":" + entry.id)}" aria-label="Play or pause song" title="Play song">
+          ${ICONS.music}
+        </button>` : ""}
+        <button type="button" class="bar-btn" data-action="share" ${attrs} aria-label="Share" title="Share">
+          ${ICONS.share}
+        </button>
+      </div>
+      <div class="action-bar-right">
+        <button type="button" class="bar-btn" data-action="filter" ${attrs} aria-label="Change photo filter" title="Filter">
+          ${ICONS.filter}
+        </button>
+        <button type="button" class="bar-btn" data-action="customize" ${attrs} aria-label="Customize entry" title="Customize">
+          ${ICONS.wand}
+        </button>
+        <button type="button" class="bar-btn" data-action="edit" ${attrs} aria-label="Edit entry" title="Edit">
+          ${ICONS.edit}
+        </button>
+        <button type="button" class="bar-btn danger" data-action="delete" ${attrs} aria-label="Delete entry" title="Delete">
+          ${ICONS.trash}
+        </button>
+      </div>
+    </div>`;
+}
+
+/** Inline comments section rendered on the card and modal. */
+function inlineCommentsHtml(entry, code, { inModal = false } = {}) {
+  const comments = entry.comments || [];
+  const listHtml = comments.length
+    ? comments
+        .slice(-4) // last few keep the card compact; the modal shows all
+        .map(
+          (c) =>
+            `<p class="inline-comment"><span class="inline-comment-author">${escapeHtml(c.author)}</span> ${escapeHtml(c.text)}</p>`
+        )
+        .join(comments.length > 4 ? `<p class="inline-comments-more">View all ${comments.length} comments</p>` : "")
+    : "";
+  const author = escapeHtml(state.name || "");
+  return `
+    <div class="post-comments" data-comments>
+      ${listHtml}
+      <form class="inline-comment-form" data-action="add-comment">
+        <input type="text" class="inline-comment-input" placeholder="Add a comment…" maxlength="1000" aria-label="Add a comment" value="${author ? "" : ""}">
+        <button type="submit" class="inline-comment-post">Post</button>
+      </form>
+    </div>`;
 }
 
 function stickerLayerHtml(stickers) {
@@ -1897,41 +2159,11 @@ function carouselGo(carousel, index) {
   });
 }
 
-/** VSCO-style labeled action panel. */
-function actionPanelHtml(entry, { light = false, code = "" } = {}) {
-  const liked = entry.likedByMe;
-  const likeCount = entry.likeCount || 0;
-  const hasMusic = !!musicSource(entry);
-  const attrs = `data-entry="${entry.id}"${code ? ` data-code="${code}"` : ""}${hasMusic ? ` data-music-key="${CSS.escape((state.room || code || "") + ":" + entry.id)}"` : ""}`;
-  const likeAttrs = `data-action="like" ${attrs}`;
-  return `
-    <div class="action-panel${light ? " light" : ""}">
-      <button type="button" class="action-btn${liked ? " active" : ""}" ${likeAttrs} aria-label="Like" aria-pressed="${liked}">
-        ${ICONS.heart}<span class="action-label">Like</span><span class="action-count">${likeCount > 0 ? likeCount : ""}</span>
-      </button>
-      <button type="button" class="action-btn" data-action="comment" ${attrs} aria-label="Comment">
-        ${ICONS.comment}<span class="action-label">Comment</span>
-      </button>
-      <button type="button" class="action-btn" data-action="music" ${attrs} aria-label="Play music" ${hasMusic ? "" : "disabled"}>
-        ${ICONS.music}<span class="action-label">Music</span>
-      </button>
-      <button type="button" class="action-btn" data-action="filter" ${attrs} aria-label="Change photo filter">
-        ${ICONS.filter}<span class="action-label">Filter</span>
-      </button>
-      <button type="button" class="action-btn" data-action="customize" ${attrs} aria-label="Customize entry">
-        ${ICONS.wand}<span class="action-label">Customize</span>
-      </button>
-      <button type="button" class="action-btn" data-action="share" ${attrs} aria-label="Share entry">
-        ${ICONS.share}<span class="action-label">Share</span>
-      </button>
-      <button type="button" class="action-btn" data-action="edit" ${attrs} aria-label="Edit entry">
-        ${ICONS.edit}<span class="action-label">Edit</span>
-      </button>
-      <button type="button" class="action-btn danger" data-action="delete" ${attrs} aria-label="Delete entry">
-        ${ICONS.trash}<span class="action-label">Delete</span>
-      </button>
-    </div>`;
-}
+/**
+ * The old vertical right-side action sidebar was removed — all actions
+ * now live in the horizontal Instagram-style bar (actionBarHtml) placed
+ * below the image and above the caption.
+ */
 
 /** Music mini player markup. */
 function musicBarHtml(entry) {
@@ -2009,8 +2241,8 @@ function wirePostCard(el, entry, code) {
     });
   }
 
-  // VSCO action panel.
-  el.querySelectorAll(".action-btn").forEach((btn) => {
+  // Horizontal Instagram-style action bar.
+  el.querySelectorAll(".bar-btn").forEach((btn) => {
     const action = btn.dataset.action;
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
@@ -2057,9 +2289,14 @@ function wirePostCard(el, entry, code) {
     });
   });
 
-  // Comment hint in the footer opens the thread.
-  const hint = el.querySelector(".post-comment-hint");
-  if (hint) hint.addEventListener("click", () => openComments(entry, code));
+  // Inline comment form on the card itself.
+  const commentForm = el.querySelector(".inline-comment-form");
+  if (commentForm) {
+    commentForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      handleInlineComment(entry, code, el, e);
+    });
+  }
 
   // Diary name opens the diary.
   const diaryBtn = el.querySelector(".post-id[data-action='open-diary']");
@@ -2179,9 +2416,107 @@ function renderTimeline() {
   list.innerHTML = "";
   $("#empty-state").classList.toggle("hidden", entries.length > 0);
 
+  // VSCO-style multi-column masonry gallery: clean tiles, edge-to-edge
+  // media at natural aspect ratio, no card chrome or side action bars.
+  // Tapping a tile opens the full post in the detail modal.
   for (const entry of entries) {
-    list.appendChild(buildPostCard(entry, { code: j.code, diary: null }));
+    list.appendChild(buildGalleryTile(entry, j.code));
   }
+}
+
+/** One VSCO gallery tile for the journal timeline. */
+function buildGalleryTile(entry, code) {
+  const li = document.createElement("li");
+  const s = entry.settings || {};
+  const items = visualMedia(entry);
+  const isMedia = items.length > 0;
+
+  li.className = "entry " + (isMedia ? "entry-media" : "entry-text") + (isDue(entry) ? " entry-due" : "");
+  li.dataset.entry = entry.id;
+
+  if (s.tint) li.style.background = s.tint;
+
+  if (isMedia) {
+    const first = items[0];
+    const filter = slideFilter(entry, 0);
+    const filterAttr = filter ? ` data-filter="${filter}"` : "";
+    const stickerHtml = (Array.isArray(s.stickers) && s.stickers.length)
+      ? stickerLayerHtml(s.stickers)
+      : "";
+    if (first.mimeType && first.mimeType.startsWith("video/")) {
+      li.innerHTML = `
+        <div class="tile-media">
+          <video src="${first.url}" preload="metadata" muted playsinline${filterAttr}></video>
+          ${items.length > 1 ? `<span class="media-count">${items.length} PHOTOS</span>` : ""}
+          <span class="media-play">${ICONS.play}</span>
+          ${stickerHtml}
+        </div>
+        ${tileOverlayHtml(entry)}`;
+    } else {
+      li.innerHTML = `
+        <div class="tile-media">
+          <img src="${first.url}" alt="Memory by ${escapeHtml(entry.author)}" loading="lazy"${filterAttr}>
+          ${items.length > 1 ? `<span class="media-count">${items.length} PHOTOS</span>` : ""}
+          ${stickerHtml}
+        </div>
+        ${tileOverlayHtml(entry)}`;
+    }
+  } else {
+    const captionFont = s.font || "";
+    li.innerHTML = `
+      <p class="tile-quote"${captionFont ? ` data-font="${captionFont}"` : ""}>${escapeHtml(entry.text)}</p>
+      <div class="tile-meta">
+        <span>${escapeHtml(entry.author)}</span>
+        <span>·</span>
+        <span>${prettyDate(entry.date)}</span>
+        ${entry.music ? `<span>· ♪</span>` : ""}
+        ${entry.reminder ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">REVISIT ${prettyDate(entry.reminder)}</span>` : ""}
+      </div>`;
+  }
+
+  li.addEventListener("click", () => openPostDetail(entry, code));
+  return li;
+}
+
+/** Hover overlay with author + caption for gallery tiles. */
+function tileOverlayHtml(entry) {
+  const text = entry.text || "";
+  return `
+    <div class="tile-overlay">
+      <span class="ov-author">${escapeHtml(entry.author)}</span>
+      <span class="ov-date">${prettyDate(entry.date)}</span>
+      ${text ? `<p class="ov-text">${escapeHtml(text)}</p>` : ""}
+    </div>`;
+}
+
+/* ---- post detail modal (full post: carousel, action bar, music, comments) ---- */
+
+let detailEntry = null;
+let detailCode = "";
+
+function openPostDetail(entry, code) {
+  detailEntry = entry;
+  detailCode = code || state.room;
+  renderPostDetail(entry, detailCode);
+  $("#detail-modal").classList.remove("hidden");
+}
+
+function renderPostDetail(entry, code) {
+  const body = $("#detail-body");
+  body.innerHTML = "";
+  const card = buildPostCard(entry, { code, diary: null, inModal: true });
+  card.classList.add("post-detail");
+  body.appendChild(card);
+  // The music bar's play button and progress UI are wired by
+  // wirePostCard (inside buildPostCard) — nothing extra to hook up.
+}
+
+function closeDetail() {
+  AudioManager.stop();
+  $("#detail-modal").classList.add("hidden");
+  $("#detail-body").innerHTML = "";
+  detailEntry = null;
+  detailCode = "";
 }
 
 /** Throwback renders the full post card with sound. */
@@ -2224,8 +2559,11 @@ function openLightbox(entry, code) {
     }
   });
 
-  $("#lightbox-sidebar").innerHTML = actionPanelHtml(entry, { light: true, code: lightboxCode });
-  $("#lightbox-sidebar").querySelectorAll(".action-btn").forEach((btn) => {
+  $("#lightbox-sidebar").innerHTML = `
+    <div class="lightbox-actions">
+      ${actionBarHtml(entry, lightboxCode)}
+    </div>`;
+  $("#lightbox-sidebar").querySelectorAll(".bar-btn").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
       const action = btn.dataset.action;
@@ -2246,7 +2584,7 @@ function openLightbox(entry, code) {
           return;
         }
         await AudioManager.toggle(lightboxCode + ":" + entry.id, src, {
-          playBtn: document.querySelector("#throwback-body .music-play"),
+          playBtn: null,
           progressFill: null,
           progressBar: null,
           timeLabel: null,
@@ -2292,13 +2630,18 @@ function wireEvents() {
   wireAction(".js-theme", () => toggleTheme());
 
   $("#btn-close-switcher").addEventListener("click", closeSwitcher);
-  $("#btn-new-from-switcher").addEventListener("click", async () => {
-    closeSwitcher();
-    await goHome();
-    $("#create-name").focus();
-  });
+  // "+ New Journal" opens the dedicated Create Journal modal from any
+  // screen — it used to dump the user on the Home feed where the create
+  // form is hidden once they have journals.
+  $("#btn-new-from-switcher").addEventListener("click", openCreateModal);
   $("#switcher-modal").addEventListener("click", (e) => {
     if (e.target.id === "switcher-modal") closeSwitcher();
+  });
+
+  $("#btn-close-create").addEventListener("click", closeCreateModal);
+  $("#form-create-modal").addEventListener("submit", handleCreateModal);
+  $("#create-modal").addEventListener("click", (e) => {
+    if (e.target.id === "create-modal") closeCreateModal();
   });
 
   $("#btn-close-composer").addEventListener("click", closeComposer);
@@ -2358,21 +2701,18 @@ function wireEvents() {
       closeComposer();
       closeComments();
       closeCustomize();
+      closeCreateModal();
     }
   });
 }
 
-/** Detail modal kept for deep links; posts now render inline. */
+/**
+ * Detail modal is now the full Post Detail view (openPostDetail) with the
+ * carousel, Instagram-style action bar, caption, music player and inline
+ * comments. This stub stays for deep-link wiring.
+ */
 function openDetail(entry) {
-  const body = $("#detail-body");
-  body.innerHTML = "";
-  const card = buildPostCard(entry, { code: state.room, diary: null });
-  body.appendChild(card);
-  $("#detail-modal").classList.remove("hidden");
-}
-
-function closeDetail() {
-  $("#detail-modal").classList.add("hidden");
+  openPostDetail(entry, state.room);
 }
 
 /**
