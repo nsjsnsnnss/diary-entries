@@ -100,17 +100,107 @@ async function initSchema() {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS entry_media_entry_idx ON entry_media (entry_id);`);
+
+  // ---- customization & social layer (all additive) ----
+  // Journal profile customization: avatar/cover images (asset ids), background
+  // color/gradient, diary font, accent color and decorative stickers.
+  await pool.query(`ALTER TABLE journals ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '{}';`);
+  // Per-entry customization: font, text color, card tint, stickers and the
+  // photo filter chosen per uploaded image (by upload order).
+  await pool.query(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '{}';`);
+  // Per-entry music: { type: 'upload'|'url', mediaId|url, title, artist }.
+  await pool.query(`ALTER TABLE entries ADD COLUMN IF NOT EXISTS music JSONB;`);
+  // Standalone images (journal avatars/covers) — no FK, deliberately.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS assets (
+      id         SERIAL PRIMARY KEY,
+      mime_type  TEXT NOT NULL,
+      data       BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  // One like per (entry, visitor). `visitor` is a client-generated UUID
+  // (the app has no accounts).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS entry_likes (
+      id         SERIAL PRIMARY KEY,
+      entry_id   TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+      visitor    TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (entry_id, visitor)
+    );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS entry_comments (
+      id         SERIAL PRIMARY KEY,
+      entry_id   TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+      author     TEXT NOT NULL,
+      text       TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS entry_comments_entry_idx ON entry_comments (entry_id);`);
 }
 
 /* ---------- helpers ---------- */
 
 const CODE_RE = /^[A-Z0-9]{6}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const MIME_RE = /^(image|video)\/[a-z0-9.+-]+$/i;
+const MIME_RE = /^(image|video|audio)\/[a-z0-9.+-]+$/i;
+// Largest accepted customization JSON payload (settings / music).
+const MAX_JSON_BYTES = 20 * 1024;
 
 /** Allowed media mime types (kept permissive for phone camera formats). */
 function isAllowedMime(mime) {
   return typeof mime === "string" && MIME_RE.test(mime) && !/^video\/x-matroska/i.test(mime);
+}
+
+/**
+ * Parse a JSON string field (multipart form) or object (JSON body) into a
+ * plain object, with a size guard. Returns null when absent/invalid.
+ */
+function parseJsonField(value) {
+  if (value == null) return null;
+  if (typeof value === "object" && !Array.isArray(value)) return value;
+  if (typeof value !== "string" || !value.trim()) return null;
+  if (value.length > MAX_JSON_BYTES) return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Sanitize a like-count query param into a safe integer. */
+function toCount(n) {
+  const x = Number(n);
+  return Number.isInteger(x) && x > 0 ? x : 0;
+}
+
+function isAudioMime(mime) {
+  return typeof mime === "string" && /^audio\//i.test(mime);
+}
+
+/**
+ * Validate/normalize the per-entry music object:
+ *   { type: 'upload' | 'url', url?, title, artist }
+ * 'upload' entries get their mediaId attached server-side after the audio
+ * file lands in entry_media. Returns null when the payload is unusable.
+ */
+function sanitizeMusic(m) {
+  if (!m) return null;
+  const type = m.type === "url" ? "url" : m.type === "upload" ? "upload" : null;
+  if (!type) return null;
+  const music = { type };
+  if (type === "url") {
+    const url = String(m.url || "").trim();
+    if (!/^https?:\/\/.{4,600}$/i.test(url)) return null;
+    music.url = url;
+  }
+  if (m.title != null) music.title = String(m.title).trim().slice(0, 120);
+  if (m.artist != null) music.artist = String(m.artist).trim().slice(0, 120);
+  return music.title || music.artist || type === "url" ? music : null;
 }
 
 /** Validate a room code from a route param. */
@@ -127,9 +217,10 @@ function fail(res, status, message) {
  * Entry row (+ already fetched media rows) -> API entry object.
  * `media` is the new shape: [{ id, mimeType, url }]. Entries created
  * before this upgrade stored a single base64 `photo`, which is still
- * returned so old cards keep rendering.
+ * returned so old cards keep rendering. `settings`, `music`, `likeCount`
+ * and `likedByMe` are safe nulls/defaults on old rows.
  */
-function rowToEntry(row, mediaRows) {
+function rowToEntry(row, mediaRows, { likeInfo, comments } = {}) {
   const media = (mediaRows || []).map((m) => ({
     id: m.id,
     mimeType: m.mime_type,
@@ -144,6 +235,11 @@ function rowToEntry(row, mediaRows) {
     media,
     reminder: row.reminder || null,
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+    settings: row.settings || {},
+    music: row.music || null,
+    likeCount: likeInfo ? toCount(likeInfo.count) : 0,
+    likedByMe: likeInfo ? !!likeInfo.likedByMe : false,
+    comments: comments || null,
   };
 }
 
@@ -162,14 +258,40 @@ async function loadMediaForEntries(entryIds) {
   return map;
 }
 
-/** Fetch entries for a journal code, with media attached. */
-async function loadEntries(code) {
+/**
+ * Load like counts (and "liked by this visitor" flags) for a set of entries.
+ * Returns a Map keyed by entry_id: { count, likedByMe }.
+ */
+async function loadLikesForEntries(entryIds, visitor) {
+  if (!entryIds.length) return new Map();
+  const rows = await pool.query(
+    "SELECT entry_id, count(*)::int AS count FROM entry_likes WHERE entry_id = ANY($1::text[]) GROUP BY entry_id",
+    [entryIds]
+  );
+  const map = new Map(rows.rows.map((r) => [r.entry_id, { count: r.count, likedByMe: false }]));
+  if (visitor) {
+    const mine = await pool.query(
+      "SELECT entry_id FROM entry_likes WHERE visitor = $1 AND entry_id = ANY($2::text[])",
+      [visitor, entryIds]
+    );
+    for (const r of mine.rows) {
+      if (!map.has(r.entry_id)) map.set(r.entry_id, { count: 0, likedByMe: false });
+      map.get(r.entry_id).likedByMe = true;
+    }
+  }
+  return map;
+}
+
+/** Fetch entries for a journal code, with media + likes attached. */
+async function loadEntries(code, { visitor } = {}) {
   const entries = await pool.query(
     "SELECT * FROM entries WHERE journal_code = $1 ORDER BY entry_date DESC, created_at DESC",
     [code]
   );
-  const mediaMap = await loadMediaForEntries(entries.rows.map((r) => r.id));
-  return entries.rows.map((r) => rowToEntry(r, mediaMap.get(r.id)));
+  const ids = entries.rows.map((r) => r.id);
+  const mediaMap = await loadMediaForEntries(ids);
+  const likesMap = await loadLikesForEntries(ids, visitor);
+  return entries.rows.map((r) => rowToEntry(r, mediaMap.get(r.id), { likeInfo: likesMap.get(r.id) }));
 }
 
 /** Journal row (+ already fetched members/entries) -> API journal object. */
@@ -179,6 +301,7 @@ function rowToJournal(row, members, entries) {
     name: row.name,
     type: row.type,
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
+    settings: row.settings || {},
     members,
     entries,
   };
@@ -253,7 +376,7 @@ api.post("/journals/:code/join", async (req, res) => {
       [code]
     );
     await client.query("COMMIT");
-    res.json(rowToJournal(journal.rows[0], members.rows.map((r) => r.name), await loadEntries(code)));
+    res.json(rowToJournal(journal.rows[0], members.rows.map((r) => r.name), await loadEntries(code, { visitor: visitorParam(req) })));
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     throw err;
@@ -261,6 +384,12 @@ api.post("/journals/:code/join", async (req, res) => {
     client.release();
   }
 });
+
+/** Extract the visitor id from a query param (for like state). */
+function visitorParam(req) {
+  const v = String(req.query.visitor || "").trim();
+  return /^[A-Za-z0-9-]{8,64}$/.test(v) ? v : null;
+}
 
 /** Fetch a journal with members and entries. */
 api.get("/journals/:code", async (req, res) => {
@@ -273,7 +402,13 @@ api.get("/journals/:code", async (req, res) => {
     "SELECT name FROM members WHERE journal_code = $1 ORDER BY joined_at",
     [code]
   );
-  res.json(rowToJournal(journal.rows[0], members.rows.map((r) => r.name), await loadEntries(code)));
+  res.json(
+    rowToJournal(
+      journal.rows[0],
+      members.rows.map((r) => r.name),
+      await loadEntries(code, { visitor: visitorParam(req) })
+    )
+  );
 });
 
 /**
@@ -291,7 +426,7 @@ api.get("/journals", async (req, res) => {
   if (!codes.length) return res.json([]);
 
   const rows = await pool.query(
-    `SELECT j.code, j.name, j.type, j.created_at,
+    `SELECT j.code, j.name, j.type, j.created_at, j.settings,
             count(e.id)::int AS entry_count
      FROM journals j
      LEFT JOIN entries e ON e.journal_code = j.code
@@ -306,9 +441,56 @@ api.get("/journals", async (req, res) => {
       name: r.name,
       type: r.type,
       createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+      settings: r.settings || {},
       entryCount: r.entry_count,
     }))
   );
+});
+
+/**
+ * Unified chronological feed across diaries: every entry from the requested
+ * journals, newest first, each annotated with its diary's identity/settings.
+ * Query: ?codes=A,B&visitor=<uuid>
+ */
+api.get("/feed", async (req, res) => {
+  const codes = String(req.query.codes || "")
+    .split(",")
+    .map((c) => c.trim().toUpperCase())
+    .filter((c) => CODE_RE.test(c))
+    .slice(0, 50);
+  if (!codes.length) return res.json({ diaries: [], entries: [] });
+
+  const journalRows = await pool.query(
+    "SELECT code, name, type, settings FROM journals WHERE code = ANY($1::text[])",
+    [codes]
+  );
+  const diaries = journalRows.rows.map((r) => ({
+    code: r.code,
+    name: r.name,
+    type: r.type,
+    settings: r.settings || {},
+  }));
+  const diaryMap = new Map(diaries.map((d) => [d.code, d]));
+
+  const entryRows = await pool.query(
+    `SELECT e.*, j.code AS diary_code FROM entries e
+     JOIN journals j ON j.code = e.journal_code
+     WHERE e.journal_code = ANY($1::text[])
+     ORDER BY e.entry_date DESC, e.created_at DESC
+     LIMIT 500`,
+    [codes]
+  );
+  const ids = entryRows.rows.map((r) => r.id);
+  const mediaMap = await loadMediaForEntries(ids);
+  const likesMap = await loadLikesForEntries(ids, visitorParam(req));
+
+  const entries = entryRows.rows.map((r) => ({
+    ...rowToEntry(r, mediaMap.get(r.id), { likeInfo: likesMap.get(r.id) }),
+    diaryCode: r.diary_code,
+    diaryName: (diaryMap.get(r.diary_code) || {}).name || "",
+    diarySettings: (diaryMap.get(r.diary_code) || {}).settings || {},
+  }));
+  res.json({ diaries, entries });
 });
 
 /**
@@ -344,6 +526,269 @@ api.post("/journals/:code/entries", express.json({ limit: "12mb" }), async (req,
   await createEntry(req, res, req.body, []);
 });
 
+/**
+ * Save diary profile customization. Body: { settings } — the customization
+ * JSON (avatar/cover asset ids, background, font, accent, stickers).
+ */
+api.patch("/journals/:code", async (req, res) => {
+  const code = String(req.params.code || "").toUpperCase();
+  if (!CODE_RE.test(code)) return fail(res, 400, "Invalid room code.");
+  const settings = parseJsonField(req.body.settings);
+  if (!settings) return fail(res, 400, "Settings must be a JSON object.");
+
+  const result = await pool.query(
+    `UPDATE journals SET settings = $1 WHERE code = $2 RETURNING *`,
+    [JSON.stringify(settings), code]
+  );
+  if (result.rows.length === 0) return fail(res, 404, "No journal with that code.");
+  res.json({
+    code: result.rows[0].code,
+    name: result.rows[0].name,
+    type: result.rows[0].type,
+    settings: result.rows[0].settings || {},
+  });
+});
+
+/** Upload a standalone image asset (journal avatar / cover). Multipart, single file. */
+api.post("/assets", (req, res, next) => {
+  upload.single("file")(req, res, (err) => {
+    if (err) {
+      if (err.code === "LIMIT_FILE_SIZE") return fail(res, 413, "That image is over 15 MB — use a smaller one.");
+      return fail(res, 500, "Upload failed — please try again.");
+    }
+    const file = req.file;
+    if (!file) return fail(res, 400, "No file was uploaded.");
+    if (!/^image\//i.test(file.mimetype)) return fail(res, 400, "Only images can be used as avatars or covers.");
+    pool
+      .query("INSERT INTO assets (mime_type, data) VALUES ($1, $2) RETURNING id", [file.mimetype, file.buffer])
+      .then((r) => res.status(201).json({ id: r.rows[0].id, url: `/api/assets/${r.rows[0].id}` }))
+      .catch(next);
+  });
+});
+
+/** Serve a standalone image asset. */
+api.get("/assets/:id(\\d+)", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return fail(res, 400, "Invalid asset id.");
+
+  const result = await pool.query("SELECT mime_type, data FROM assets WHERE id = $1", [id]);
+  if (result.rows.length === 0) return fail(res, 404, "Asset not found.");
+  const { mime_type: mimeType, data } = result.rows[0];
+
+  res.setHeader("Content-Type", mimeType);
+  res.setHeader("Content-Length", data.length);
+  res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  res.status(200).end(data);
+});
+
+/**
+ * Edit an entry without re-uploading its photos: text / date / reminder /
+ * settings / music (URL or a new audio file). Sent as multipart/form-data
+ * (fields + optional `media` audio file) or JSON. Existing visual media is
+ * never touched; a new audio upload replaces any previous audio row.
+ */
+api.patch("/journals/:code/entries/:id", (req, res, next) => {
+  const isMultipart = /^multipart\/form-data/i.test(req.headers["content-type"] || "");
+  if (!isMultipart) return next();
+  upload.single("media")(req, res, (err) => {
+    if (err) {
+      if (err.code === "LIMIT_FILE_SIZE") return fail(res, 413, "That file is over 15 MB.");
+      return fail(res, 500, "Upload failed — please try again.");
+    }
+    updateEntry(req, res, req.body, req.file || null).catch(next);
+  });
+});
+api.patch("/journals/:code/entries/:id", express.json({ limit: "12mb" }), async (req, res) => {
+  await updateEntry(req, res, req.body, null);
+});
+
+/** Shared edit logic; `file` is an optional new audio upload. */
+async function updateEntry(req, res, body, file) {
+  const code = String(req.params.code || "").toUpperCase();
+  const id = String(req.params.id || "");
+  if (!CODE_RE.test(code) || !id) return fail(res, 400, "Invalid journal code or entry id.");
+
+  const exists = await pool.query(
+    "SELECT * FROM entries WHERE journal_code = $1 AND id = $2",
+    [code, id]
+  );
+  if (exists.rows.length === 0) return fail(res, 404, "Entry not found.");
+  const current = exists.rows[0];
+
+  const author = body.author !== undefined
+    ? String(body.author).trim().slice(0, 40)
+    : current.author;
+  const text = body.text !== undefined
+    ? String(body.text).trim().slice(0, 2000)
+    : current.text;
+  let date = body.date !== undefined ? String(body.date) : current.entry_date;
+  let reminder = body.reminder !== undefined
+    ? (body.reminder ? String(body.reminder) : null)
+    : current.reminder;
+  if (!DATE_RE.test(date)) return fail(res, 400, "Invalid entry date.");
+  if (reminder && !DATE_RE.test(reminder)) reminder = null;
+  if (!text) {
+    // Editing keeps media-only entries textless, but a text-only entry
+    // can't have its text emptied out.
+    const mediaCount = await pool.query(
+      "SELECT count(*)::int AS count FROM entry_media WHERE entry_id = $1",
+      [id]
+    );
+    if (mediaCount.rows[0].count === 0 && !current.photo) {
+      return fail(res, 400, "An entry needs text, a photo, or a video.");
+    }
+  }
+  const settings = body.settings !== undefined ? parseJsonField(body.settings) : current.settings;
+  if (body.settings !== undefined && !settings) return fail(res, 400, "Settings must be a JSON object.");
+
+  let music = current.music ? { ...current.music } : null;
+  if (body.music !== undefined) {
+    // Accept the JSON-parsed object, a JSON string, or an explicit clear
+    // (null / empty string — JSON.stringify(null) arrives as "null").
+    let parsed = body.music;
+    if (typeof parsed === "string") parsed = parseJsonField(parsed);
+    if (parsed === null || parsed === "" ) {
+      music = null;
+    } else if (typeof parsed === "object") {
+      music = sanitizeMusic(parsed);
+      if (!music) return fail(res, 400, "Invalid music payload.");
+    } else {
+      return fail(res, 400, "Invalid music payload.");
+    }
+  }
+  if (file) {
+    if (!isAudioMime(file.mimetype)) {
+      return fail(res, 400, "Photos can't be changed while editing — delete and repost to swap them. Only audio may be attached here.");
+    }
+    if (file.size > MAX_FILE_BYTES) return fail(res, 413, "That audio file is over 15 MB.");
+    music = music || { type: "upload", title: "", artist: "" };
+    music.type = "upload";
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (file) {
+      // A new audio upload replaces any previous audio row for this entry.
+      await client.query(
+        "DELETE FROM entry_media WHERE entry_id = $1 AND mime_type ILIKE 'audio/%'",
+        [id]
+      );
+      const inserted = await client.query(
+        "INSERT INTO entry_media (entry_id, mime_type, data) VALUES ($1, $2, $3) RETURNING id",
+        [id, file.mimetype, file.buffer]
+      );
+      if (music) music.mediaId = inserted.rows[0].id;
+    } else if (music && music.type === "upload" && !music.mediaId) {
+      // Keep pointing at the existing audio row, if any.
+      const audioRow = await client.query(
+        "SELECT id FROM entry_media WHERE entry_id = $1 AND mime_type ILIKE 'audio/%' ORDER BY id LIMIT 1",
+        [id]
+      );
+      music.mediaId = audioRow.rows.length ? audioRow.rows[0].id : null;
+      if (!music.mediaId && music.type === "upload") music = null; // audio was removed
+    }
+    const updated = await client.query(
+      `UPDATE entries SET author = $1, text = $2, entry_date = $3, reminder = $4, settings = $5, music = $6
+       WHERE journal_code = $7 AND id = $8 RETURNING *`,
+      [
+        author,
+        text,
+        date,
+        reminder,
+        settings ? JSON.stringify(settings) : "{}",
+        music ? JSON.stringify(music) : null,
+        code,
+        id,
+      ]
+    );
+    await client.query("COMMIT");
+    const media = await pool.query("SELECT id, mime_type FROM entry_media WHERE entry_id = $1 ORDER BY id", [id]);
+    res.json(rowToEntry(updated.rows[0], media.rows));
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/** Toggle a like for one entry. Body: { visitor }. */
+api.post("/journals/:code/entries/:id/like", async (req, res) => {
+  const code = String(req.params.code || "").toUpperCase();
+  const id = String(req.params.id || "");
+  const visitor = String((req.body && req.body.visitor) || "").trim();
+  if (!CODE_RE.test(code) || !id) return fail(res, 400, "Invalid journal code or entry id.");
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(visitor)) return fail(res, 400, "A valid visitor id is required.");
+
+  const exists = await pool.query(
+    "SELECT 1 FROM entries WHERE journal_code = $1 AND id = $2",
+    [code, id]
+  );
+  if (exists.rows.length === 0) return fail(res, 404, "Entry not found.");
+
+  const removed = await pool.query(
+    "DELETE FROM entry_likes WHERE entry_id = $1 AND visitor = $2",
+    [id, visitor]
+  );
+  if (removed.rowCount > 0) {
+    const count = await pool.query("SELECT count(*)::int AS count FROM entry_likes WHERE entry_id = $1", [id]);
+    return res.json({ liked: false, likeCount: count.rows[0].count });
+  }
+  await pool.query("INSERT INTO entry_likes (entry_id, visitor) VALUES ($1, $2) ON CONFLICT DO NOTHING", [id, visitor]);
+  const count = await pool.query("SELECT count(*)::int AS count FROM entry_likes WHERE entry_id = $1", [id]);
+  res.json({ liked: true, likeCount: count.rows[0].count });
+});
+
+/** List comments for one entry. */
+api.get("/journals/:code/entries/:id/comments", async (req, res) => {
+  const code = String(req.params.code || "").toUpperCase();
+  const id = String(req.params.id || "");
+  if (!CODE_RE.test(code) || !id) return fail(res, 400, "Invalid journal code or entry id.");
+
+  const rows = await pool.query(
+    "SELECT id, author, text, created_at FROM entry_comments WHERE entry_id = $1 ORDER BY created_at ASC LIMIT 200",
+    [id]
+  );
+  res.json(
+    rows.rows.map((r) => ({
+      id: r.id,
+      author: r.author,
+      text: r.text,
+      createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+    }))
+  );
+});
+
+/** Add a comment to one entry. Body: { author, text }. */
+api.post("/journals/:code/entries/:id/comments", async (req, res) => {
+  const code = String(req.params.code || "").toUpperCase();
+  const id = String(req.params.id || "");
+  const author = String((req.body && req.body.author) || "").trim().slice(0, 40);
+  const text = String((req.body && req.body.text) || "").trim().slice(0, 1000);
+  if (!CODE_RE.test(code) || !id) return fail(res, 400, "Invalid journal code or entry id.");
+  if (!author) return fail(res, 400, "Your name is required.");
+  if (!text) return fail(res, 400, "Write a little something first.");
+
+  const exists = await pool.query(
+    "SELECT 1 FROM entries WHERE journal_code = $1 AND id = $2",
+    [code, id]
+  );
+  if (exists.rows.length === 0) return fail(res, 404, "Entry not found.");
+
+  const inserted = await pool.query(
+    "INSERT INTO entry_comments (entry_id, author, text) VALUES ($1, $2, $3) RETURNING id, author, text, created_at",
+    [id, author, text]
+  );
+  const r = inserted.rows[0];
+  res.status(201).json({
+    id: r.id,
+    author: r.author,
+    text: r.text,
+    createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+  });
+});
+
 /** Shared entry-creation logic for multipart and JSON clients. */
 async function createEntry(req, res, body, files) {
   const code = String(req.params.code || "").toUpperCase();
@@ -354,6 +799,8 @@ async function createEntry(req, res, body, files) {
   let date = String(body.date || "");
   let reminder = body.reminder ? String(body.reminder) : null;
   let photo = typeof body.photo === "string" ? body.photo : null;
+  const settings = parseJsonField(body.settings);
+  const music = sanitizeMusic(parseJsonField(body.music));
 
   if (!author) return fail(res, 400, "Author name is required.");
   if (files.length > MAX_FILES_PER_ENTRY) {
@@ -371,6 +818,9 @@ async function createEntry(req, res, body, files) {
   if (!text && !photo && !hasMedia) return fail(res, 400, "An entry needs text, a photo, or a video.");
   if (!DATE_RE.test(date)) date = new Date().toISOString().slice(0, 10);
   if (reminder && !DATE_RE.test(reminder)) reminder = null;
+  if (music && music.type === "upload" && !files.some((f) => isAudioMime(f.mimetype))) {
+    return fail(res, 400, "Music marked as an upload, but no audio file was attached.");
+  }
   if (photo && !/^data:image\/[a-z+]+;base64,/i.test(photo)) {
     return fail(res, 400, "Photo must be a base64 data URL.");
   }
@@ -388,17 +838,19 @@ async function createEntry(req, res, body, files) {
   try {
     await client.query("BEGIN");
     const inserted = await client.query(
-      `INSERT INTO entries (id, journal_code, author, text, entry_date, photo, reminder)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO entries (id, journal_code, author, text, entry_date, photo, reminder, settings, music)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        ON CONFLICT (id) DO UPDATE
          SET journal_code = EXCLUDED.journal_code,
              author = EXCLUDED.author,
              text = EXCLUDED.text,
              entry_date = EXCLUDED.entry_date,
              photo = EXCLUDED.photo,
-             reminder = EXCLUDED.reminder
+             reminder = EXCLUDED.reminder,
+             settings = EXCLUDED.settings,
+             music = EXCLUDED.music
        RETURNING *`,
-      [id, code, author, text, date, photo, reminder]
+      [id, code, author, text, date, photo, reminder, settings ? JSON.stringify(settings) : "{}", music ? JSON.stringify(music) : null]
     );
     const entryRow = inserted.rows[0];
     // On a retried (id-conflict) upload, replace the old media set.
@@ -408,6 +860,19 @@ async function createEntry(req, res, body, files) {
         "INSERT INTO entry_media (entry_id, mime_type, data) VALUES ($1, $2, $3)",
         [entryRow.id, f.mimetype, f.buffer]
       );
+    }
+    // Attach uploaded audio to the entry's music metadata by mime order.
+    if (music && music.type === "upload") {
+      const audioRows = await client.query(
+        "SELECT id FROM entry_media WHERE entry_id = $1 AND mime_type ILIKE 'audio/%' ORDER BY id LIMIT 1",
+        [entryRow.id]
+      );
+      music.mediaId = audioRows.rows.length ? audioRows.rows[0].id : null;
+      await client.query("UPDATE entries SET music = $1 WHERE id = $2", [
+        JSON.stringify(music),
+        entryRow.id,
+      ]);
+      entryRow.music = music;
     }
     await client.query("COMMIT");
     const media = await pool.query(

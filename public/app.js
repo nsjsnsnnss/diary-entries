@@ -9,12 +9,15 @@
  *                  storage or the network.
  *   2. helpers   — pure utility functions.
  *   3. state     — in-memory session state.
- *   4. actions   — user flows (create / join / add / delete …).
- *   5. render    — DOM updates.
- *   6. init      — wiring & URL params.
+ *   4. audio     — shared music player manager (one song at a time,
+ *                  robust play() handling).
+ *   5. actions   — user flows (create / join / add / edit / delete …).
+ *   6. render    — DOM updates (feed cards, stories, timeline).
+ *   7. init      — wiring & URL params.
  *
- * Local device memory (localStorage): just the profile —
- * { name, current, rooms: [roomCode, …] } — the journals and
+ * Local device memory (localStorage): the profile —
+ * { name, current, rooms: [roomCode, …] } — plus the theme choice
+ * and an anonymous visitor id used for likes. The journals and
  * entries themselves live in PostgreSQL via the API.
  * ============================================================ */
 
@@ -22,6 +25,7 @@
 
 const DB = {
   PROFILE_KEY: "diaryEntries.profile.v2",
+  VISITOR_KEY: "diaryEntries.visitor.v1",
   _profile: null,
 
   /* ---- profile (display name + joined rooms) stays local ---- */
@@ -61,6 +65,17 @@ const DB = {
     return p;
   },
 
+  /** Stable anonymous visitor id, used for like toggles. */
+  visitorId() {
+    let v = localStorage.getItem(this.VISITOR_KEY);
+    if (!v || !/^[A-Za-z0-9-]{8,64}$/.test(v)) {
+      v = (crypto.randomUUID && crypto.randomUUID()) ||
+          "v-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem(this.VISITOR_KEY, v);
+    }
+    return v;
+  },
+
   /* ---- HTTP plumbing ---- */
 
   async _request(path, options = {}) {
@@ -88,7 +103,9 @@ const DB = {
   /** Fetch a single journal (members + entries, photos included). */
   async getJournal(code) {
     try {
-      return await this._request(`/api/journals/${encodeURIComponent(code)}`);
+      return await this._request(
+        `/api/journals/${encodeURIComponent(code)}?visitor=${encodeURIComponent(this.visitorId())}`
+      );
     } catch (err) {
       if (err.status === 404) return null;
       throw err;
@@ -118,7 +135,7 @@ const DB = {
 
   /**
    * Lightweight list for the "My Journals" switcher:
-   * [{ code, name, type, entryCount }] — no photos.
+   * [{ code, name, type, settings, entryCount }] — no photos.
    */
   async listJournals(codes) {
     if (!codes || !codes.length) return [];
@@ -129,6 +146,29 @@ const DB = {
       if (err.status === 404) return [];
       throw err;
     }
+  },
+
+  /** Save diary customization (avatar/cover/font/accent/stickers). */
+  async patchJournal(code, settings) {
+    return this._request(`/api/journals/${encodeURIComponent(code)}`, {
+      method: "PATCH",
+      body: { settings },
+    });
+  },
+
+  /** Upload an image asset (avatar/cover); returns { id, url }. */
+  async uploadAsset(file) {
+    const form = new FormData();
+    form.append("file", file, file.name || "image.jpg");
+    const res = await fetch("/api/assets", { method: "POST", body: form });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* non-JSON error body */
+    }
+    if (!res.ok) throw new Error((data && data.error) || "Upload failed.");
+    return data;
   },
 
   /** Delete a journal everywhere. */
@@ -142,15 +182,17 @@ const DB = {
     }
   },
 
-  /* ---- entries ---- */
+  /* ---- feed ---- */
 
-  /** Add an entry to a journal (client-generated id used as key). */
-  async addEntry(code, entry) {
-    return this._request(`/api/journals/${encodeURIComponent(code)}/entries`, {
-      method: "POST",
-      body: entry,
-    });
+  /** Unified feed across diaries: { diaries, entries } newest first. */
+  async getFeed(codes) {
+    if (!codes || !codes.length) return { diaries: [], entries: [] };
+    const qs = `?codes=${encodeURIComponent(codes.join(","))}` +
+      `&visitor=${encodeURIComponent(this.visitorId())}`;
+    return this._request(`/api/feed${qs}`);
   },
+
+  /* ---- entries ---- */
 
   /** Delete an entry by id. */
   async deleteEntry(code, entryId) {
@@ -164,6 +206,58 @@ const DB = {
       if (err.status === 404) return false;
       throw err;
     }
+  },
+
+  /** Toggle like; returns { liked, likeCount }. */
+  async toggleLike(code, entryId) {
+    return this._request(
+      `/api/journals/${encodeURIComponent(code)}/entries/${encodeURIComponent(entryId)}/like`,
+      { method: "POST", body: { visitor: this.visitorId() } }
+    );
+  },
+
+  /** List comments for an entry. */
+  async listComments(code, entryId) {
+    return this._request(
+      `/api/journals/${encodeURIComponent(code)}/entries/${encodeURIComponent(entryId)}/comments`
+    );
+  },
+
+  /** Add a comment; returns the created comment. */
+  async addComment(code, entryId, { author, text }) {
+    return this._request(
+      `/api/journals/${encodeURIComponent(code)}/entries/${encodeURIComponent(entryId)}/comments`,
+      { method: "POST", body: { author, text } }
+    );
+  },
+
+  /** Edit an entry (JSON fields only; audio file goes through multipart). */
+  async patchEntry(code, entryId, body) {
+    return this._request(
+      `/api/journals/${encodeURIComponent(code)}/entries/${encodeURIComponent(entryId)}`,
+      { method: "PATCH", body }
+    );
+  },
+
+  /** Edit an entry with a new audio file upload (multipart). */
+  async patchEntryWithMedia(code, entryId, fields, audioFile) {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) {
+      if (v !== undefined && v !== null) form.append(k, v);
+    }
+    if (audioFile) form.append("media", audioFile, audioFile.name || "song.mp3");
+    const res = await fetch(
+      `/api/journals/${encodeURIComponent(code)}/entries/${encodeURIComponent(entryId)}`,
+      { method: "PATCH", body: form }
+    );
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      /* non-JSON error body */
+    }
+    if (!res.ok) throw new Error((data && data.error) || `Update failed (${res.status})`);
+    return data;
   },
 };
 
@@ -201,6 +295,31 @@ function prettyDate(str) {
   const d = new Date(str + "T12:00:00");
   if (isNaN(d)) return str;
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** Short relative label from an ISO timestamp: "2h ago". */
+function prettyTimeAgo(iso) {
+  if (!iso) return "";
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return "";
+  const diff = Date.now() - t;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return "";
+}
+
+/** Timestamp label combining the entry date and posting time. */
+function postTimestamp(entry) {
+  const ago = prettyTimeAgo(entry.createdAt);
+  const day = prettyDate(entry.date);
+  return ago && entry.createdAt && entry.createdAt.slice(0, 10) === entry.date
+    ? ago
+    : `${day}${ago ? " · " + ago : ""}`;
 }
 
 function escapeHtml(text) {
@@ -263,18 +382,267 @@ async function safeAwait(promise) {
   }
 }
 
+/* ---- customization constants ---- */
+
+const FONT_CHOICES = [
+  { id: "sans", label: "Sans" },
+  { id: "serif", label: "Serif" },
+  { id: "hand", label: "Handwriting" },
+  { id: "mono", label: "Monospace" },
+  { id: "retro", label: "Retro" },
+];
+
+const ACCENT_CHOICES = ["", "#1D8A4E", "#DD2A7B", "#515BD4", "#E6A100", "#0D0D0D"];
+const TEXT_COLOR_CHOICES = ["", "#6E6E6E", "#8134AF", "#DD2A7B", "#1D8A4E", "#0D63C6"];
+const TINT_CHOICES = ["", "#FDF6E3", "#FDE8F0", "#E8F4FD", "#F0F9F0", "#F5EEF8", "#101012"];
+const BG_CHOICES = [
+  { value: "", label: "Default" },
+  { value: "linear-gradient(135deg, #F58529, #DD2A7B)", label: "Sunset" },
+  { value: "linear-gradient(135deg, #515BD4, #8134AF)", label: "Dusk" },
+  { value: "linear-gradient(135deg, #1D8A4E, #5BB98C)", label: "Mint" },
+  { value: "linear-gradient(135deg, #0D0D0D, #3A3A3A)", label: "Noir" },
+  { value: "#FDF6E3", label: "Cream" },
+  { value: "#E8F4FD", label: "Sky" },
+];
+
+const STICKER_CHOICES = ["✨", "🌙", "⭐", "💫", "🌸", "🌿", "🔥", "🎧", "📷", "💌", "🫶", "🐚"];
+
+const FILTERS = [
+  { id: "", label: "Original" },
+  { id: "warm", label: "Warm" },
+  { id: "vintage", label: "Vintage" },
+  { id: "film", label: "Film" },
+  { id: "bw", label: "B&W" },
+  { id: "fade", label: "Fade" },
+  { id: "vivid", label: "Vivid" },
+  { id: "sepia", label: "Sepia" },
+];
+
+/** Initials for avatar fallbacks (letters only, so "Summer 2026" -> "Su"). */
+function initialsOf(name) {
+  const letters = (name || "")
+    .split(/\s+/)
+    .map((w) => w.replace(/[^A-Za-z]/g, ""))
+    .filter(Boolean);
+  const first = letters[0] || "S";
+  const second = letters[1] ? letters[1][0] : first[1] || "";
+  return ((first[0] || "S") + second).toUpperCase() || "S";
+}
+
+/** Visual (image/video) media of an entry, in display order. */
+function visualMedia(entry) {
+  const items = [];
+  if (entry.photo) items.push({ mimeType: "image/jpeg", url: entry.photo, legacy: true });
+  for (const m of entry.media || []) {
+    if (m.mimeType && /^(image|video)\//.test(m.mimeType)) items.push(m);
+  }
+  return items;
+}
+
+/** Resolve the audio source URL for an entry's music, or null. */
+function musicSource(entry) {
+  const m = entry.music;
+  if (!m) return null;
+  if (m.type === "url" && m.url) return m.url;
+  if (m.type === "upload" && m.mediaId) return `/api/media/${m.mediaId}`;
+  return null;
+}
+
+/** The filter for slide i: per-media filters win, else the entry-wide one. */
+function slideFilter(entry, index) {
+  const s = entry.settings || {};
+  if (Array.isArray(s.mediaFilters) && s.mediaFilters[index]) return s.mediaFilters[index];
+  if (s.photoFilter) return s.photoFilter;
+  return "";
+}
+
 /* ============ 3. state ============ */
 
 const state = {
-  room: "",      // current journal code
-  name: "",      // current display name
-  media: [],     // pending files in the composer form: { file, kind, previewUrl }
-  journal: null, // cached journal object (entries included)
+  room: "",        // current journal code ("" when on Home)
+  name: "",        // current display name
+  media: [],       // pending files in the composer: { file, kind, previewUrl, filter }
+  music: null,     // pending music in the composer: { type, file?, url?, title, artist }
+  musicSource: "none", // composer tab: upload | url | none
+  entryStyle: {},  // pending per-entry style: { font, textColor, tint, stickers, mediaFilters, photoFilter }
+  editEntry: null, // entry being edited in the composer, or null for create
+  journal: null,   // cached journal object (entries included)
+  feed: null,      // cached { diaries, entries } for the Home feed
   profile: DB.loadProfile(),
-  filter: "all", // timeline filter tab: all | media | reminders
+  filter: "all",   // timeline filter tab: all | media | reminders
+  commentsFor: null, // { code, entryId } for the open comments modal
+  theme: document.documentElement.dataset.theme || "light",
 };
 
-/* ============ 4. actions ============ */
+/* ============ 4. audio (shared music player manager) ============ */
+
+/**
+ * One <audio> element for the whole app so starting one song stops
+ * the previous one. play() is only ever called from a click handler
+ * (user gesture), with full rejection handling — the old Throwback
+ * had no audio path at all, and autoplay/suspended-context issues
+ * are handled here.
+ */
+const AudioManager = {
+  el: null,
+  currentKey: null,
+  _uiUpdater: null,
+
+  _ensure() {
+    if (this.el) return this.el;
+    const el = document.createElement("audio");
+    el.preload = "metadata";
+    // No crossOrigin: plain media playback needs no CORS, and demanding it
+    // would silence hosts that don't send CORS headers.
+    el.volume = 1;
+    el.muted = false;
+    el.addEventListener("error", () => {
+      toast("⚠️ Couldn't load that song — check the file or link.");
+      this.stop();
+    });
+    document.body.appendChild(el);
+    this.el = el;
+    return el;
+  },
+
+  /** Any suspended AudioContext (created before a gesture) is resumed
+   *  before we play, per the Web Audio unlock requirement. */
+  async resumeContext() {
+    try {
+      if (typeof AudioContext !== "undefined" && AudioContext._shared && AudioContext._shared.state === "suspended") {
+        await AudioContext._shared.resume();
+      }
+    } catch {
+      /* context resume is best-effort */
+    }
+  },
+
+  /** Toggle playback for a music source; returns "playing" | "paused". */
+  async toggle(key, src, ui) {
+    const el = this._ensure();
+    if (this.currentKey === key && !el.paused) {
+      el.pause();
+      this._unmarkPlaying();
+      return "paused";
+    }
+    return this.play(key, src, ui);
+  },
+
+  async play(key, src, ui) {
+    const el = this._ensure();
+    await this.resumeContext();
+    // currentKey alone decides whether to reload: el.src resolves relative
+    // URLs to absolute, so string-comparing it would restart every time.
+    if (this.currentKey !== key) {
+      el.src = src;
+      this.currentKey = key;
+    }
+    el.muted = false; // never let a stale mute silence the next song
+    this._markPlaying(ui);
+    try {
+      await el.play();
+      return "playing";
+    } catch (err) {
+      // NotAllowedError = browser blocked playback (rare here — we're
+      // inside a click); AbortError = a rapid source swap. Anything
+      // else (network/format) surfaces as a load error above.
+      this._unmarkPlaying();
+      if (err && err.name === "NotAllowedError") {
+        toast("Tap the play button once to allow sound.");
+      } else if (err && err.name !== "AbortError") {
+        toast("⚠️ Couldn't play that song — " + (err.message || "try another one."));
+      }
+      return "paused";
+    }
+  },
+
+  stop() {
+    if (this.el) {
+      this.el.pause();
+      this.el.removeAttribute("src");
+      this.el.load();
+    }
+    this.currentKey = null;
+    this._unmarkPlaying();
+  },
+
+  _markPlaying(ui) {
+    this._unmarkPlaying();
+    if (!ui) return;
+    const btn = ui.playBtn;
+    if (btn) {
+      btn.classList.add("playing");
+      btn.innerHTML = ICONS.pause;
+    }
+    const panelBtn = document.querySelector(`.action-btn[data-action="music"][data-music-key="${CSS.escape(this.currentKey || "")}"]`);
+    if (panelBtn) panelBtn.classList.add("playing");
+    this._bindUi(ui);
+  },
+
+  _unmarkPlaying() {
+    document.querySelectorAll(".music-play.playing").forEach((b) => {
+      b.classList.remove("playing");
+      b.innerHTML = ICONS.play;
+    });
+    document.querySelectorAll(".action-btn.playing").forEach((b) => b.classList.remove("playing"));
+    this._ui = null;
+    clearInterval(this._uiUpdater);
+    this._uiUpdater = null;
+  },
+
+  _bindUi(ui) {
+    this._ui = ui;
+    const el = this.el;
+    if (ui.progressFill) {
+      const update = () => {
+        if (!this._ui) return;
+        const dur = el.duration && isFinite(el.duration) ? el.duration : 0;
+        const pct = dur ? Math.min(100, (el.currentTime / dur) * 100) : 0;
+        this._ui.progressFill.style.width = pct + "%";
+        if (this._ui.timeLabel) {
+          this._ui.timeLabel.textContent = `${fmtTime(el.currentTime)} / ${fmtTime(dur)}`;
+        }
+      };
+      update();
+      clearInterval(this._uiUpdater);
+      this._uiUpdater = setInterval(update, 500);
+      el.ontimeupdate = null; // interval drives updates; simpler and cheaper
+      el.onended = () => this._unmarkPlaying();
+      if (ui.progressBar) {
+        ui.progressBar.onclick = (e) => {
+          const rect = ui.progressBar.getBoundingClientRect();
+          const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+          const dur = el.duration && isFinite(el.duration) ? el.duration : 0;
+          if (dur) el.currentTime = ratio * dur;
+        };
+      }
+    }
+  },
+};
+
+function fmtTime(seconds) {
+  if (!seconds || !isFinite(seconds)) return "0:00";
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/* ---- shared inline SVG icons ---- */
+
+const ICONS = {
+  play: `<svg viewBox="0 0 16 16"><path d="M4 2.2v11.6l9-5.8z"/></svg>`,
+  pause: `<svg viewBox="0 0 16 16"><rect x="4" y="2.5" width="3" height="11"/><rect x="9" y="2.5" width="3" height="11"/></svg>`,
+  heart: `<svg viewBox="0 0 24 24"><path d="M12 20.5C7 16.5 3.5 13.2 3.5 9.6 3.5 7 5.5 5 8 5c1.6 0 3 .8 4 2.1C13 5.8 14.4 5 16 5c2.5 0 4.5 2 4.5 4.6 0 3.6-3.5 6.9-8.5 10.9z"/></svg>`,
+  comment: `<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4V5z"/></svg>`,
+  music: `<svg viewBox="0 0 24 24"><path d="M9 18.5V6l10-2v12.5"/><circle cx="6.5" cy="18.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></svg>`,
+  filter: `<svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="6"/><path d="M12 12l7 7"/><path d="M15 9l4 4-2 2-4-4"/></svg>`,
+  wand: `<svg viewBox="0 0 24 24"><path d="M4 20l10-10"/><path d="M14 4l1.5 3.5L19 9l-3.5 1.5L14 14l-1.5-3.5L9 9l3.5-1.5L14 4z"/><path d="M19 15l.8 1.7L21.5 17.5l-1.7.8L19 20l-.8-1.7-1.7-.8 1.7-.8L19 15z"/></svg>`,
+  share: `<svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/></svg>`,
+  edit: `<svg viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16v4z"/><path d="M13 7l4 4"/></svg>`,
+  trash: `<svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/></svg>`,
+};
+
+/* ============ 5. actions ============ */
 
 async function handleCreate(e) {
   e.preventDefault();
@@ -323,6 +691,7 @@ async function handleJoin(e) {
 
 /** Switch to (open) a journal. Safe to call for create/join/switch. */
 async function enterRoom(code, name, { fresh = false } = {}) {
+  AudioManager.stop();
   let journal;
   try {
     journal = await safeAwait(DB.getJournal(code));
@@ -331,7 +700,7 @@ async function enterRoom(code, name, { fresh = false } = {}) {
   }
   if (!journal) return;
   state.room = code;
-  state.name = name;
+  state.name = name || state.profile.name;
   state.journal = journal;
   state.profile = DB.setCurrentRoom(code);
   renderJournal();
@@ -341,24 +710,24 @@ async function enterRoom(code, name, { fresh = false } = {}) {
 }
 
 async function goHome() {
+  AudioManager.stop();
   state.room = "";
-  state.name = "";
+  state.name = state.profile.name || "";
   state.journal = null;
   state.profile.current = null;
   DB.saveProfile();
-  await renderLanding();
-  showScreen("landing");
+  await renderHome();
+  showScreen("home");
   closeSwitcher();
   if (roomFromUrl() && location.search) {
     history.replaceState(null, "", location.pathname);
   }
 }
 
-async function copyInviteLink() {
-  const url = `${location.origin}${location.pathname}?room=${state.room}`;
+async function copyText(url, message) {
   try {
     await navigator.clipboard.writeText(url);
-    toast("Invite link copied");
+    toast(message);
   } catch {
     const ta = document.createElement("textarea");
     ta.value = url;
@@ -366,7 +735,7 @@ async function copyInviteLink() {
     ta.select();
     try {
       document.execCommand("copy");
-      toast("Invite link copied");
+      toast(message);
     } catch {
       toast("Copy failed — link: " + url);
     }
@@ -374,16 +743,89 @@ async function copyInviteLink() {
   }
 }
 
+async function copyInviteLink() {
+  const url = `${location.origin}${location.pathname}?room=${state.room}`;
+  await copyText(url, "Invite link copied");
+}
+
+/* ---- theme ---- */
+
+function setTheme(theme, { persist = true } = {}) {
+  state.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  if (persist) {
+    try {
+      localStorage.setItem("diaryEntries.theme", theme);
+    } catch {
+      /* private mode */
+    }
+  }
+}
+
+function toggleTheme() {
+  setTheme(state.theme === "dark" ? "light" : "dark");
+}
+
 /* ---- composer modal ---- */
 
-function openComposer() {
-  $("#entry-author").value = state.name;
-  $("#entry-date").value = todayStr();
+function resetComposerState() {
+  state.media = [];
+  state.music = null;
+  state.musicSource = "none";
+  state.entryStyle = {};
+  state.editEntry = null;
+}
+
+function openComposer(entry = null) {
+  resetComposerState();
+  state.editEntry = entry;
+
+  $("#composer-title").textContent = entry ? "EDIT ENTRY" : "NEW ENTRY";
+  $("#btn-save-entry").textContent = entry ? "Save Changes" : "Post Entry";
+  $("#entry-author").value = entry ? entry.author : (state.name || "");
+  $("#entry-text").value = entry ? entry.text : "";
+  $("#entry-date").value = entry ? entry.date : todayStr();
+  $("#entry-reminder").value = (entry && entry.reminder) || "";
+  $("#photo-label").textContent = entry
+    ? "Photos can't be changed while editing"
+    : "Add photos / video";
+  $("#photo-previews").innerHTML = entry
+    ? visualMedia(entry).map((m) =>
+        `<div class="preview-item"><img src="${m.url}" alt="Existing photo"></div>`
+      ).join("")
+    : "";
+  if (entry) $("#photo-label").classList.add("disabled");
+
+  // Music
+  const m = entry && entry.music;
+  state.musicSource = m ? (m.type === "url" ? "url" : "upload") : "none";
+  $("#music-title").value = m ? (m.title || "") : "";
+  $("#music-artist").value = m ? (m.artist || "") : "";
+  $("#music-url").value = m && m.type === "url" ? (m.url || "") : "";
+  $("#music-file-name").textContent =
+    m && m.type === "upload" ? "Current song: " + (m.title || "attached audio") : "";
+
+  // Style
+  const s = (entry && entry.settings) || {};
+  state.entryStyle = {
+    font: s.font || "",
+    textColor: s.textColor || "",
+    tint: s.tint || "",
+    stickers: Array.isArray(s.stickers) ? [...s.stickers] : [],
+    mediaFilters: Array.isArray(s.mediaFilters) ? [...s.mediaFilters] : [],
+    photoFilter: s.photoFilter || "",
+  };
+
+  renderComposerChoices();
+  setMusicSourceTab(state.musicSource);
   $("#composer-modal").classList.remove("hidden");
 }
 
 function closeComposer() {
   $("#composer-modal").classList.add("hidden");
+  resetComposerState();
+  renderMediaPreviews();
+  $("#photo-label").classList.remove("disabled");
 }
 
 /* ---- journal switching & removal ---- */
@@ -432,11 +874,10 @@ async function removeJournal(code) {
   if (state.room === code) {
     state.room = "";
     state.journal = null;
-    await renderLanding();
-    showScreen("landing");
+    await goHome();
     closeSwitcher();
   } else {
-    await renderLanding();
+    await renderHome();
     if (!$("#switcher-modal").classList.contains("hidden")) {
       renderJournalList($("#switcher-list"), { inModal: true });
     }
@@ -444,10 +885,11 @@ async function removeJournal(code) {
   toast("Journal removed 🗑️");
 }
 
-/* ---- media upload ---- */
+/* ---- media upload (composer) ---- */
 
 const MAX_MEDIA = 5;
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024; // server enforces the same limit
+const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 
 async function handleMediaPick(e) {
   const files = Array.from(e.target.files || []);
@@ -476,6 +918,7 @@ async function handleMediaPick(e) {
           kind: "image",
           file: new File([blob], "photo.jpg", { type: "image/jpeg" }),
           previewUrl: URL.createObjectURL(blob),
+          filter: "",
         });
       } else {
         if (file.size > MAX_VIDEO_BYTES) {
@@ -488,6 +931,7 @@ async function handleMediaPick(e) {
           kind: "video",
           file,
           previewUrl: URL.createObjectURL(file),
+          filter: "",
         });
       }
     } catch {
@@ -501,24 +945,46 @@ function removePendingMedia(index) {
   const item = state.media[index];
   if (item) URL.revokeObjectURL(item.previewUrl);
   state.media.splice(index, 1);
+  state.entryStyle.mediaFilters = state.entryStyle.mediaFilters || [];
+  state.entryStyle.mediaFilters.splice(index, 1);
   renderMediaPreviews();
 }
 
 function clearMedia() {
   for (const m of state.media) URL.revokeObjectURL(m.previewUrl);
   state.media = [];
+  state.entryStyle.mediaFilters = [];
   renderMediaPreviews();
   $("#entry-photo").value = "";
 }
 
 function renderMediaPreviews() {
   const wrap = $("#photo-previews");
+  if (!wrap) return;
   wrap.innerHTML = "";
+
+  if (state.editEntry) {
+    // While editing, show the existing (immutable) photos.
+    for (const m of visualMedia(state.editEntry)) {
+      const div = document.createElement("div");
+      div.className = "preview-item";
+      const img = document.createElement("img");
+      img.src = m.url;
+      if (slideFilter(state.editEntry, visualMedia(state.editEntry).indexOf(m))) {
+        img.dataset.filter = slideFilter(state.editEntry, visualMedia(state.editEntry).indexOf(m));
+      }
+      div.appendChild(img);
+      wrap.appendChild(div);
+    }
+    return;
+  }
+
   state.media.forEach((m, i) => {
     const div = document.createElement("div");
     div.className = "preview-item";
     const mediaEl = document.createElement(m.kind === "video" ? "video" : "img");
     mediaEl.src = m.previewUrl;
+    if (m.filter) mediaEl.dataset.filter = m.filter;
     if (m.kind === "video") {
       mediaEl.muted = true;
       mediaEl.playsInline = true;
@@ -542,55 +1008,242 @@ function renderMediaPreviews() {
     div.appendChild(btn);
     wrap.appendChild(div);
   });
+
+  const picker = $("#filter-picker");
+  if (picker) {
+    const hasImages = state.media.some((m) => m.kind === "image");
+    picker.classList.toggle("hidden", !hasImages);
+    renderFilterChips();
+  }
 }
 
-/* ---- add entry ---- */
+/* ---- per-photo filter picker ---- */
 
-async function handleAddEntry(e) {
+function renderFilterChips() {
+  const wrap = $("#filter-chips");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const firstImageIndex = state.media.findIndex((m) => m.kind === "image");
+  const currentFilter =
+    firstImageIndex >= 0 ? (state.media[firstImageIndex].filter || "") : "";
+  for (const f of FILTERS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "filter-chip" + (f.id === currentFilter ? " active" : "");
+    btn.textContent = f.label;
+    btn.addEventListener("click", () => {
+      // Apply the chosen filter to every pending image (per-image filters
+      // stay possible for power users via the API, but the picker is
+      // entry-wide for simplicity).
+      for (const m of state.media) if (m.kind === "image") m.filter = f.id;
+      renderMediaPreviews();
+    });
+    wrap.appendChild(btn);
+  }
+}
+
+/* ---- composer music ---- */
+
+function setMusicSourceTab(source) {
+  state.musicSource = source;
+  document.querySelectorAll("#music-source-tabs button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.source === source);
+  });
+  $("#music-upload-panel").classList.toggle("hidden", source !== "upload");
+  $("#music-url-panel").classList.toggle("hidden", source !== "url");
+  if (source === "none") {
+    state.music = null;
+    $("#music-file-name").textContent = "";
+    $("#music-url").value = "";
+  }
+}
+
+async function handleAudioPick(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (!file.type.startsWith("audio/")) {
+    toast(`“${file.name}” isn't an audio file 🎵`);
+    return;
+  }
+  if (file.size > MAX_AUDIO_BYTES) {
+    toast(`“${file.name}” is ${prettyBytes(file.size)} — audio needs to be under 15 MB 🎵`);
+    return;
+  }
+  state.music = {
+    type: "upload",
+    file,
+    title: $("#music-title").value.trim(),
+    artist: $("#music-artist").value.trim(),
+  };
+  $("#music-file-name").textContent = `Attached: ${file.name}`;
+}
+
+/* ---- composer style choices ---- */
+
+function renderComposerChoices() {
+  renderStyleChips($("#entry-font-chips"), state.entryStyle.font, (font) => {
+    state.entryStyle.font = font;
+    renderComposerChoices();
+  });
+  renderColorDots($("#entry-text-colors"), TEXT_COLOR_CHOICES, state.entryStyle.textColor, (c) => {
+    state.entryStyle.textColor = c;
+    renderComposerChoices();
+  });
+  renderColorDots($("#entry-tint-colors"), TINT_CHOICES, state.entryStyle.tint, (c) => {
+    state.entryStyle.tint = c;
+    renderComposerChoices();
+  });
+  renderStickerPicker($("#entry-sticker-picker"), state.entryStyle.stickers, (emoji) => {
+    state.entryStyle.stickers.push({
+      emoji,
+      x: 50 + (Math.random() * 40 - 20),
+      y: 30 + (Math.random() * 30 - 15),
+    });
+  });
+}
+
+function renderStyleChips(wrap, selected, onPick) {
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  for (const f of FONT_CHOICES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "style-chip" + (f.id === selected ? " active" : "");
+    btn.dataset.font = f.id;
+    btn.textContent = f.label;
+    btn.addEventListener("click", () => onPick(f.id));
+    wrap.appendChild(btn);
+  }
+}
+
+function renderColorDots(wrap, choices, selected, onPick) {
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  for (const c of choices) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "color-dot" + (c === selected ? " active" : "");
+    btn.style.background = c || "transparent";
+    if (!c) btn.title = "Default";
+    btn.addEventListener("click", () => onPick(c));
+    wrap.appendChild(btn);
+  }
+}
+
+function renderStickerPicker(wrap, stickers, onAdd) {
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const used = new Set((stickers || []).map((s) => s.emoji));
+  for (const emoji of STICKER_CHOICES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sticker-choice" + (used.has(emoji) ? " active" : "");
+    btn.textContent = emoji;
+    btn.title = `Add ${emoji} sticker`;
+    btn.addEventListener("click", () => onAdd(emoji));
+    wrap.appendChild(btn);
+  }
+}
+
+/* ---- save entry (create or edit) ---- */
+
+async function handleSaveEntry(e) {
   e.preventDefault();
   const text = $("#entry-text").value.trim();
-  const date = $("#entry-date").value;
+  const date = $("#entry-date").value || todayStr();
   const reminder = $("#entry-reminder").value || null;
+  const author = $("#entry-author").value.trim() || state.name;
+  const title = $("#music-title").value.trim();
+  const artist = $("#music-artist").value.trim();
 
-  if (!text && state.media.length === 0) {
+  const editing = !!state.editEntry;
+
+  // Validate music settings before any upload starts.
+  let music = null;
+  if (state.musicSource === "upload") {
+    if (state.music && state.music.file) {
+      music = { type: "upload", title, artist };
+    } else if (editing && state.editEntry.music && state.editEntry.music.type === "upload") {
+      music = { type: "upload", title, artist, mediaId: state.editEntry.music.mediaId };
+    }
+    if (!music) {
+      toast("Pick an audio file, or set the music source to “None”.");
+      return;
+    }
+  } else if (state.musicSource === "url") {
+    const url = $("#music-url").value.trim();
+    if (url) {
+      if (!/^https?:\/\/.{4,600}$/i.test(url)) {
+        toast("That audio link doesn't look right — it should start with http(s)://");
+        return;
+      }
+      music = { type: "url", url, title, artist };
+    }
+  }
+
+  const settings = buildEntrySettings();
+
+  if (!editing && !text && state.media.length === 0) {
     toast("Write a little something or add a photo/video");
     return;
   }
-
-  // Multipart upload: fields + up to 5 media files.
-  const form = new FormData();
-  form.append("id", eId());
-  form.append("author", state.name);
-  form.append("text", text);
-  form.append("date", date || todayStr());
-  if (reminder) form.append("reminder", reminder);
-  for (const m of state.media) form.append("media", m.file, m.file.name);
 
   const saveBtn = $("#btn-save-entry");
   const originalLabel = saveBtn.textContent;
   saveBtn.disabled = true;
   saveBtn.textContent = "Uploading…";
+
   try {
-    const res = await fetch(`/api/journals/${encodeURIComponent(state.room)}/entries`, {
-      method: "POST",
-      body: form,
-    });
-    let data = null;
-    try {
-      data = await res.json();
-    } catch {
-      /* non-JSON error body */
+    let saved;
+    if (editing) {
+      const fields = {
+        author,
+        text,
+        date,
+        reminder,
+        settings: JSON.stringify(settings),
+        music: music ? JSON.stringify(music) : JSON.stringify(null),
+      };
+      const audioFile = music && music.type === "upload" && state.music && state.music.file
+        ? state.music.file
+        : null;
+      saved = await DB.patchEntryWithMedia(state.room, state.editEntry.id, fields, audioFile);
+    } else {
+      // Multipart upload: fields + up to 5 media files (+ optional audio,
+      // which shares the 5-file budget).
+      const form = new FormData();
+      form.append("id", eId());
+      form.append("author", author);
+      form.append("text", text);
+      form.append("date", date);
+      if (reminder) form.append("reminder", reminder);
+      form.append("settings", JSON.stringify(settings));
+      if (music) form.append("music", JSON.stringify(music));
+      for (const m of state.media) form.append("media", m.file, m.file.name);
+      if (music && music.type === "upload" && state.music && state.music.file) {
+        form.append("media", state.music.file, state.music.file.name || "song.mp3");
+      }
+      const res = await fetch(`/api/journals/${encodeURIComponent(state.room)}/entries`, {
+        method: "POST",
+        body: form,
+      });
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        /* non-JSON error body */
+      }
+      if (!res.ok) throw new Error((data && data.error) || `Upload failed (${res.status})`);
+      saved = data;
     }
-    if (!res.ok) {
-      throw new Error((data && data.error) || `Upload failed (${res.status})`);
-    }
+
     $("#entry-text").value = "";
     $("#entry-reminder").value = "";
     clearMedia();
     closeComposer();
-    state.journal = await DB.getJournal(state.room);
-    renderTimeline();
-    toast("Entry posted");
+    await refreshVisible();
+    toast(editing ? "Entry updated" : "Entry posted");
   } catch (err) {
     console.error(err);
     toast(`${err.message || "Upload failed — please try again."}`);
@@ -601,8 +1254,45 @@ async function handleAddEntry(e) {
   }
 }
 
+/** Build the persisted settings JSON for the pending entry. */
+function buildEntrySettings() {
+  const s = {
+    font: state.entryStyle.font || "",
+    textColor: state.entryStyle.textColor || "",
+    tint: state.entryStyle.tint || "",
+    stickers: (state.entryStyle.stickers || []).slice(0, 12),
+  };
+  if (state.editEntry) {
+    // Filters can't be re-picked while editing (media is immutable);
+    // keep whatever the entry already stores.
+    const old = state.editEntry.settings || {};
+    s.mediaFilters = Array.isArray(old.mediaFilters) ? old.mediaFilters : [];
+    s.photoFilter = old.photoFilter || "";
+  } else {
+    // Per-image filter (by upload order). The chips apply entry-wide;
+    // writing it per index keeps the API shape exact.
+    const filters = state.media.map((m) => m.filter || "");
+    if (filters.some(Boolean)) {
+      s.mediaFilters = filters;
+    }
+    const lead = filters[0] || "";
+    if (lead) s.photoFilter = lead; // legacy single-photo path
+  }
+  return s;
+}
+
+/** Refetch whatever list the user is looking at and re-render. */
+async function refreshVisible() {
+  if (state.room && state.journal) {
+    state.journal = await DB.getJournal(state.room);
+    renderTimeline();
+    return;
+  }
+  await renderHome();
+}
+
 async function handleDelete(entryId) {
-  const entry = state.journal.entries.find((x) => x.id === entryId);
+  const entry = (state.journal ? state.journal.entries : []).find((x) => x.id === entryId);
   if (!entry) return;
   if (!confirm("Delete this memory? There's no undo 🥲")) return;
   try {
@@ -610,57 +1300,1084 @@ async function handleDelete(entryId) {
   } catch {
     return;
   }
-  state.journal = await DB.getJournal(state.room);
-  renderTimeline();
+  await refreshVisible();
   toast("Memory removed");
+}
+
+/* ---- likes & comments ---- */
+
+async function toggleLikeFor(entry, code) {
+  try {
+    const result = await DB.toggleLike(code || state.room, entry.id);
+    entry.likeCount = result.likeCount;
+    entry.likedByMe = result.liked;
+    document.querySelectorAll(
+      `.action-btn[data-action="like"][data-entry="${CSS.escape(entry.id)}"]`
+    ).forEach((btn) => {
+      btn.classList.toggle("active", result.liked);
+      const countEl = btn.querySelector(".action-count");
+      if (countEl) countEl.textContent = result.likeCount > 0 ? String(result.likeCount) : "";
+    });
+    document.querySelectorAll(
+      `.post[data-entry="${CSS.escape(entry.id)}"] .post-like-count`
+    ).forEach((el) => {
+      el.textContent = result.likeCount > 0
+        ? `${result.likeCount} like${result.likeCount === 1 ? "" : "s"}`
+        : "";
+    });
+  } catch (err) {
+    toast("⚠️ Couldn't save that like — try again.");
+  }
+}
+
+async function openComments(entry, code) {
+  state.commentsFor = { code: code || state.room, entryId: entry.id, entry };
+  $("#comment-author").value = state.name || "";
+  $("#comment-text").value = "";
+  await renderComments();
+  $("#comments-modal").classList.remove("hidden");
+}
+
+function closeComments() {
+  $("#comments-modal").classList.add("hidden");
+  state.commentsFor = null;
+}
+
+async function renderComments() {
+  if (!state.commentsFor) return;
+  const { code, entryId, entry } = state.commentsFor;
+  const list = $("#comments-list");
+  list.innerHTML = "<li class='comment'><p class='comment-text' style='color:var(--ink-faint)'>Loading…</p></li>";
+  try {
+    const comments = await DB.listComments(code, entryId);
+    entry.comments = comments;
+    list.innerHTML = "";
+    if (!comments.length) {
+      list.innerHTML = "<li class='comment'><p class='comment-text' style='color:var(--ink-faint)'>No comments yet — start the conversation 💬</p></li>";
+    }
+    for (const c of comments) {
+      const li = document.createElement("li");
+      li.className = "comment";
+      li.innerHTML = `
+        <div class="comment-head">
+          <span class="comment-author">${escapeHtml(c.author)}</span>
+          <span class="comment-date">${prettyTimeAgo(c.createdAt) || prettyDate(c.createdAt && c.createdAt.slice(0, 10))}</span>
+        </div>
+        <p class="comment-text">${escapeHtml(c.text)}</p>`;
+      list.appendChild(li);
+    }
+  } catch (err) {
+    list.innerHTML = "";
+    toast("⚠️ Couldn't load the comments.");
+  }
+}
+
+async function handleAddComment(e) {
+  e.preventDefault();
+  if (!state.commentsFor) return;
+  const author = $("#comment-author").value.trim();
+  const text = $("#comment-text").value.trim();
+  if (!author) {
+    toast("Add your name first");
+    return;
+  }
+  if (!text) {
+    toast("Write a little something first");
+    return;
+  }
+  const { code, entryId } = state.commentsFor;
+  try {
+    await safeAwait(DB.addComment(code, entryId, { author, text }));
+    $("#comment-text").value = "";
+    state.name = state.name || author;
+    await renderComments();
+  } catch {
+    /* toast already shown by safeAwait */
+  }
 }
 
 /* ---- throwback ---- */
 
-function openThrowback() {
-  const entries = state.journal.entries;
+/**
+ * Throwback with real sound: renders the full post card (carousel with
+ * unmuted videos + music player) and, when the entry has a song, starts
+ * playback inside the click gesture so browsers allow it.
+ */
+async function openThrowback() {
+  const entries = state.feed
+    ? state.feed.entries
+    : state.journal ? state.journal.entries : [];
   if (!entries.length) {
     toast("No memories yet — add one first");
     return;
   }
-  renderThrowback(entries[Math.floor(Math.random() * entries.length)]);
+  const entry = entries[Math.floor(Math.random() * entries.length)];
+  renderThrowback(entry);
   $("#modal").classList.remove("hidden");
+
+  // Auto-start the song within the click gesture (autoplay-safe).
+  const src = musicSource(entry);
+  if (src) {
+    const playBtn = document.querySelector("#throwback-body .music-play");
+    const progressFill = document.querySelector("#throwback-body .music-progress-fill");
+    const progressBar = document.querySelector("#throwback-body .music-progress-bar");
+    const timeLabel = document.querySelector("#throwback-body .music-time");
+    await AudioManager.play("throwback:" + entry.id, src, {
+      playBtn,
+      progressFill,
+      progressBar,
+      timeLabel,
+    });
+  }
 }
 
 function closeThrowback() {
+  AudioManager.stop();
   $("#modal").classList.add("hidden");
 }
 
-/* ============ 5. render ============ */
+/* ---- customize diary ---- */
+
+const customize = {
+  settings: null,   // working copy of journal settings
+  avatarUrl: null,  // local preview (or /api/assets/N) for the avatar
+  coverUrl: null,
+};
+
+function openCustomize() {
+  if (!state.journal) return;
+  const s = (state.journal.settings || {});
+  customize.settings = {
+    font: s.font || "",
+    accent: s.accent || "",
+    bg: s.bg || "",
+    stickers: Array.isArray(s.stickers) ? [...s.stickers] : [],
+  };
+  customize.avatarUrl = s.avatarAssetId ? `/api/assets/${s.avatarAssetId}` : null;
+  customize.coverUrl = s.coverAssetId ? `/api/assets/${s.coverAssetId}` : null;
+  renderCustomizeEditor();
+  $("#customize-modal").classList.remove("hidden");
+}
+
+function closeCustomize() {
+  $("#customize-modal").classList.add("hidden");
+  customize.settings = null;
+}
+
+function renderCustomizeEditor() {
+  const s = customize.settings;
+  const initials = initialsOf(state.journal.name);
+
+  // Preview
+  const cover = $("#customize-preview-cover");
+  cover.style.background = customize.coverUrl
+    ? `url("${customize.coverUrl}") center/cover`
+    : s.bg || "var(--surface)";
+
+  const avatar = $("#customize-preview-avatar");
+  if (customize.avatarUrl) {
+    avatar.innerHTML = `<img src="${customize.avatarUrl}" alt="Diary avatar preview">`;
+  } else {
+    avatar.textContent = initials;
+  }
+
+  renderCustomizeStickers();
+
+  // Background swatches
+  const bgWrap = $("#bg-picker");
+  bgWrap.innerHTML = "";
+  for (const b of BG_CHOICES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "bg-swatch" + (s.bg === b.value && !customize.coverUrl ? " active" : "");
+    btn.style.background = b.value || "var(--surface)";
+    btn.title = b.label;
+    btn.addEventListener("click", () => {
+      s.bg = b.value;
+      renderCustomizeEditor();
+    });
+    bgWrap.appendChild(btn);
+  }
+
+  // Font chips
+  renderStyleChips($("#diary-font-chips"), s.font, (font) => {
+    s.font = font;
+    renderCustomizeEditor();
+  });
+
+  // Accent dots
+  renderColorDots($("#diary-accent-colors"), ACCENT_CHOICES, s.accent, (c) => {
+    s.accent = c;
+    renderCustomizeEditor();
+  });
+
+  // Sticker picker
+  renderStickerPicker($("#diary-sticker-picker"), s.stickers, (emoji) => {
+    s.stickers.push({ emoji, x: 50, y: 35 });
+    renderCustomizeEditor();
+  });
+}
+
+function renderCustomizeStickers() {
+  const wrap = $("#customize-preview-stickers");
+  wrap.innerHTML = "";
+  for (const st of customize.settings.stickers) {
+    const el = document.createElement("span");
+    el.className = "preview-sticker";
+    el.textContent = st.emoji;
+    el.style.left = st.x + "%";
+    el.style.top = st.y + "%";
+    const x = document.createElement("button");
+    x.type = "button";
+    x.className = "sticker-x";
+    x.textContent = "✕";
+    x.title = "Remove sticker";
+    x.addEventListener("click", (e) => {
+      e.stopPropagation();
+      customize.settings.stickers = customize.settings.stickers.filter((s) => s !== st);
+      renderCustomizeStickers();
+    });
+    el.appendChild(x);
+    wrap.appendChild(el);
+    makeDraggable(el, wrap, (x, y) => {
+      st.x = x;
+      st.y = y;
+    });
+  }
+}
+
+/** Drag-to-position helper (percent coords inside `container`). */
+function makeDraggable(el, container, onDrop) {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".sticker-x")) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const rect = container.getBoundingClientRect();
+      const x = Math.max(0, Math.min(100, ((ev.clientX - rect.left) / rect.width) * 100));
+      const y = Math.max(0, Math.min(100, ((ev.clientY - rect.top) / rect.height) * 100));
+      el.style.left = x + "%";
+      el.style.top = y + "%";
+    };
+    const up = (ev) => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      const rect = container.getBoundingClientRect();
+      const x = Math.max(0, Math.min(100, ((ev.clientX - rect.left) / rect.width) * 100));
+      const y = Math.max(0, Math.min(100, ((ev.clientY - rect.top) / rect.height) * 100));
+      onDrop(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  });
+}
+
+async function handleDiaryAvatarPick(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file || !file.type.startsWith("image/")) return;
+  try {
+    const blob = await compressImage(file, 500, 0.85);
+    const asset = await DB.uploadAsset(new File([blob], "avatar.jpg", { type: "image/jpeg" }));
+    customize.settings.avatarAssetId = asset.id;
+    customize.avatarUrl = asset.url;
+    renderCustomizeEditor();
+    toast("Profile picture updated");
+  } catch (err) {
+    toast("⚠️ " + (err.message || "Couldn't upload that picture."));
+  }
+}
+
+async function handleDiaryCoverPick(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file || !file.type.startsWith("image/")) return;
+  try {
+    const blob = await compressImage(file, 1600, 0.85);
+    const asset = await DB.uploadAsset(new File([blob], "cover.jpg", { type: "image/jpeg" }));
+    customize.settings.coverAssetId = asset.id;
+    customize.coverUrl = asset.url;
+    renderCustomizeEditor();
+    toast("Cover image updated");
+  } catch (err) {
+    toast("⚠️ " + (err.message || "Couldn't upload that cover."));
+  }
+}
+
+function removeCover() {
+  delete customize.settings.coverAssetId;
+  customize.coverUrl = null;
+  renderCustomizeEditor();
+}
+
+async function handleSaveCustomize() {
+  const btn = $("#btn-save-customize");
+  btn.disabled = true;
+  btn.textContent = "Saving…";
+  try {
+    await safeAwait(DB.patchJournal(state.room, customize.settings));
+    state.journal = await DB.getJournal(state.room);
+    state.feed = null; // diary avatars may have changed
+    renderJournal();
+    closeCustomize();
+    toast("Diary look saved ✨");
+  } catch {
+    /* toast already shown */
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Save Look";
+  }
+}
+
+/* ============ 6. render ============ */
 
 function showScreen(which) {
-  $("#screen-landing").classList.toggle("hidden", which !== "landing");
+  $("#screen-home").classList.toggle("hidden", which !== "home");
   $("#screen-journal").classList.toggle("hidden", which !== "journal");
 }
 
-async function renderLanding() {
-  const card = $("#my-journals-card");
-  let rooms = state.profile.rooms;
-  try {
-    // Drop rooms the server no longer knows about (e.g. deleted elsewhere).
-    const list = await DB.listJournals(rooms);
-    const liveCodes = new Set(list.map((j) => j.code));
-    if (rooms.some((c) => !liveCodes.has(c))) {
-      state.profile.rooms = rooms.filter((c) => liveCodes.has(c));
-      if (!liveCodes.has(state.profile.current)) state.profile.current = null;
-      DB.saveProfile();
-      rooms = state.profile.rooms;
-    }
-  } catch {
-    /* offline: show the local list as-is */
+/** Render the Home screen: stories bar + unified feed (or onboarding). */
+async function renderHome() {
+  const hasRooms = state.profile.rooms.length > 0;
+  $("#onboarding").classList.toggle("hidden", hasRooms);
+  if (!hasRooms) {
+    if (state.profile.name) $("#create-your-name").value = state.profile.name;
+    $("#stories-bar").innerHTML = "";
+    $("#home-feed").innerHTML = "";
+    $("#home-empty").classList.add("hidden");
+    return;
   }
-  card.classList.toggle("hidden", rooms.length === 0);
-  await renderJournalList($("#journals-list"), { inModal: false });
+
+  let feed = { diaries: [], entries: [] };
+  try {
+    feed = await DB.getFeed(state.profile.rooms);
+  } catch {
+    /* offline: show the last cached feed rather than a broken one */
+  }
+  // Prune rooms the server no longer knows about.
+  const liveCodes = new Set(feed.diaries.map((d) => d.code));
+  if (state.profile.rooms.some((c) => !liveCodes.has(c))) {
+    state.profile.rooms = state.profile.rooms.filter((c) => liveCodes.has(c));
+    if (!liveCodes.has(state.profile.current)) state.profile.current = null;
+    DB.saveProfile();
+  }
+  state.feed = feed;
+
+  renderStoriesBar(feed.diaries);
+
+  const wrap = $("#home-feed");
+  wrap.innerHTML = "";
+  $("#home-empty").classList.toggle("hidden", feed.entries.length > 0);
+  for (const entry of feed.entries) {
+    wrap.appendChild(buildPostCard(entry, { code: entry.diaryCode, diary: entry }));
+  }
+}
+
+/** Instagram-style stories bar: circular gradient-ring avatars. */
+function renderStoriesBar(diaries) {
+  const bar = $("#stories-bar");
+  bar.innerHTML = "";
+  for (const d of diaries) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "story";
+    btn.setAttribute("aria-label", `Open diary ${d.name}`);
+    const s = d.settings || {};
+    const avatarInner = s.avatarAssetId
+      ? `<img class="story-avatar" src="/api/assets/${s.avatarAssetId}" alt="">`
+      : `<span class="story-initials">${initialsOf(d.name)}</span>`;
+    btn.innerHTML = `
+      <span class="story-ring">
+        <span class="story-ring-inner">${avatarInner}</span>
+      </span>
+      <span class="story-name">${escapeHtml(d.name)}</span>`;
+    btn.addEventListener("click", () => enterRoom(d.code, state.profile.name || ""));
+    bar.appendChild(btn);
+  }
+}
+
+/** Render the journal header with its customized look. */
+function renderJournal() {
+  const j = state.journal;
+  const s = j.settings || {};
+
+  $("#journal-name").textContent = j.name;
+  if (s.font) $("#journal-name").dataset.font = s.font;
+  else delete $("#journal-name").dataset.font;
+  $("#journal-code").textContent = j.code;
+  $("#journal-type").textContent = j.type === "private" ? "Private" : "Shared";
+
+  // Avatar: uploaded picture, else initials emblem.
+  const emblem = $("#journal-emblem");
+  if (s.avatarAssetId) {
+    emblem.innerHTML = `<img src="/api/assets/${s.avatarAssetId}" alt="">`;
+  } else {
+    emblem.textContent = initialsOf(j.name);
+  }
+
+  // Cover / background.
+  const header = $("#journal-header");
+  let coverEl = header.querySelector(".journal-cover");
+  if (!coverEl) {
+    coverEl = document.createElement("div");
+    coverEl.className = "journal-cover";
+    coverEl.id = "journal-cover";
+    header.prepend(coverEl);
+  }
+  coverEl.style.background = s.coverAssetId
+    ? `url("/api/assets/${s.coverAssetId}") center/cover`
+    : s.bg || "transparent";
+  coverEl.style.display = s.coverAssetId || s.bg ? "block" : "none";
+
+  // Stickers on the profile header.
+  let stickerLayer = header.querySelector(".journal-stickers");
+  if (!stickerLayer) {
+    stickerLayer = document.createElement("div");
+    stickerLayer.className = "journal-stickers";
+    header.prepend(stickerLayer);
+  }
+  stickerLayer.innerHTML = "";
+  for (const st of Array.isArray(s.stickers) ? s.stickers : []) {
+    const el = document.createElement("span");
+    el.className = "journal-sticker";
+    el.textContent = st.emoji;
+    el.style.left = (st.x || 50) + "%";
+    el.style.top = (st.y || 50) + "%";
+    stickerLayer.appendChild(el);
+  }
+
+  // Accent color: tints the header action buttons' border via CSS var.
+  header.style.setProperty("--accent", s.accent || "");
+
+  const count = j.entries.length;
+  $("#journal-meta").textContent =
+    `${j.type === "private" ? "PRIVATE JOURNAL" : "SHARED JOURNAL"} · CODE: ${j.code} · ` +
+    `${count === 1 ? "1 ENTRY" : `${count} ENTRIES`}`;
+
+  $("#members-line").textContent =
+    j.members.length > 1 ? `Kept by ${j.members.join(", ")}` : "Just you so far — invite your friends";
+  $("#entry-date").value = todayStr();
+  renderTimeline();
+}
+
+function isDue(entry) {
+  return !!entry.reminder && entry.reminder <= todayStr();
+}
+
+/** Build one feed post card element for an entry. */
+function buildPostCard(entry, { code, diary } = {}) {
+  const el = document.createElement("article");
+  el.className = "post";
+  el.dataset.entry = entry.id;
+
+  const s = entry.settings || {};
+  const diarySettings = diary ? (diary.diarySettings || diary.settings || {}) : (state.journal ? (state.journal.settings || {}) : {});
+  const diaryName = diary
+    ? (diary.diaryName || (state.journal && state.journal.name) || "Diary")
+    : (state.journal ? state.journal.name : "Diary");
+  const avatarUrl = diarySettings.avatarAssetId ? `/api/assets/${diarySettings.avatarAssetId}` : null;
+  const initials = initialsOf(diaryName);
+  const effectiveCode = code || state.room;
+
+  // Optional card tint.
+  if (s.tint) {
+    el.style.background = s.tint;
+    if (s.tint === "#101012") el.classList.add("tinted-dark");
+  }
+
+  // Stickers layer.
+  const stickers = Array.isArray(s.stickers) ? s.stickers : [];
+
+  // Media carousel.
+  const items = visualMedia(entry);
+
+  const topHtml = `
+    <div class="post-top">
+      ${avatarUrl
+        ? `<img class="post-avatar" src="${avatarUrl}" alt="${escapeHtml(diaryName)}">`
+        : `<span class="post-avatar-initials">${initials}</span>`}
+      <div class="post-id" data-action="open-diary" data-code="${effectiveCode}">
+        <p class="post-diary-name">${escapeHtml(diaryName)}</p>
+        <p class="post-meta">${escapeHtml(entry.author)} · ${escapeHtml(postTimestamp(entry))}</p>
+      </div>
+    </div>`;
+
+  const mediaHtml = items.length
+    ? `<div class="post-media-wrap">${carouselHtml(entry, items)}</div>`
+    : "";
+
+  // Music mini player.
+  const musicHtml = entry.music
+    ? musicBarHtml(entry)
+    : "";
+
+  const captionFont = s.font || "";
+  const captionColor = s.textColor || "";
+  const caption = entry.text
+    ? `<p class="post-caption" ${captionFont ? `data-font="${captionFont}"` : ""} ${captionColor ? `style="color:${captionColor}"` : ""}>${escapeHtml(entry.text)}</p>`
+    : "";
+
+  const likeCount = entry.likeCount || 0;
+  const commentCount = entry.comments ? entry.comments.length : 0;
+
+  const footHtml = `
+    <div class="post-foot">
+      <span class="post-like-count">${likeCount ? `${likeCount} like${likeCount === 1 ? "" : "s"}` : ""}</span>
+      <span class="post-comment-hint" data-action="comment">COMMENTS${commentCount ? ` (${commentCount})` : ""}</span>
+      ${entry.reminder
+        ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">REVISIT ${prettyDate(entry.reminder)}</span>`
+        : ""}
+    </div>`;
+
+  el.innerHTML = `
+    ${topHtml}
+    ${mediaHtml}
+    <div class="post-body-row">
+      <div class="post-main">
+        ${musicHtml}
+        ${caption}
+        ${footHtml}
+        ${stickers.length ? stickerLayerHtml(stickers) : ""}
+      </div>
+      ${actionPanelHtml(entry)}
+    </div>`;
+
+  wirePostCard(el, entry, effectiveCode);
+  return el;
+}
+
+function stickerLayerHtml(stickers) {
+  return `<div class="post-stickers">${stickers
+    .map(
+      (st) =>
+        `<span class="post-sticker" style="left:${st.x || 50}%;top:${st.y || 50}%">${st.emoji}</span>`
+    )
+    .join("")}</div>`;
+}
+
+/** Carousel markup: track + arrows + dots + counter + right-tap zone. */
+function carouselHtml(entry, items) {
+  const slides = items
+    .map((m, i) => {
+      const filter = slideFilter(entry, i);
+      const filterAttr = filter ? ` data-filter="${filter}"` : "";
+      if (m.mimeType && m.mimeType.startsWith("video/")) {
+        // Unmuted with controls so entry video sound is audible (bug fix).
+        return `<div class="carousel-slide"><video controls playsinline preload="metadata" src="${m.url}"${filterAttr}></video></div>`;
+      }
+      return `<div class="carousel-slide"><img src="${m.url}" alt="Memory photo by ${escapeHtml(entry.author)}" loading="lazy" data-lightbox${filterAttr}></div>`;
+    })
+    .join("");
+
+  const multi = items.length > 1;
+  return `
+    <div class="carousel" data-count="${items.length}" data-index="0">
+      <div class="carousel-track">${slides}</div>
+      ${multi ? `<button class="carousel-btn prev" type="button" aria-label="Previous photo">&lt;</button>` : ""}
+      ${multi ? `<button class="carousel-btn next" type="button" aria-label="Next photo">&gt;</button>` : ""}
+      ${multi ? `<span class="carousel-next-zone" aria-hidden="true"></span>` : ""}
+      ${multi ? `<span class="carousel-counter">1/${items.length}</span>` : ""}
+      ${multi ? `<div class="carousel-dots">${items
+        .map((_, i) => `<button class="carousel-dot${i === 0 ? " active" : ""}" type="button" data-dot="${i}" aria-label="Go to photo ${i + 1}"></button>`)
+        .join("")}</div>` : ""}
+    </div>`;
+}
+
+/** Advance a carousel to `index` (wrapping) and update its UI. */
+function carouselGo(carousel, index) {
+  const count = Number(carousel.dataset.count);
+  const clamped = ((index % count) + count) % count;
+  carousel.dataset.index = clamped;
+  const track = carousel.querySelector(".carousel-track");
+  if (track) track.style.transform = `translateX(-${clamped * 100}%)`;
+  const counter = carousel.querySelector(".carousel-counter");
+  if (counter) counter.textContent = `${clamped + 1}/${count}`;
+  carousel.querySelectorAll(".carousel-dot").forEach((d) => {
+    d.classList.toggle("active", Number(d.dataset.dot) === clamped);
+  });
+}
+
+/** VSCO-style labeled action panel. */
+function actionPanelHtml(entry, { light = false, code = "" } = {}) {
+  const liked = entry.likedByMe;
+  const likeCount = entry.likeCount || 0;
+  const hasMusic = !!musicSource(entry);
+  const attrs = `data-entry="${entry.id}"${code ? ` data-code="${code}"` : ""}${hasMusic ? ` data-music-key="${CSS.escape((state.room || code || "") + ":" + entry.id)}"` : ""}`;
+  const likeAttrs = `data-action="like" ${attrs}`;
+  return `
+    <div class="action-panel${light ? " light" : ""}">
+      <button type="button" class="action-btn${liked ? " active" : ""}" ${likeAttrs} aria-label="Like" aria-pressed="${liked}">
+        ${ICONS.heart}<span class="action-label">Like</span><span class="action-count">${likeCount > 0 ? likeCount : ""}</span>
+      </button>
+      <button type="button" class="action-btn" data-action="comment" ${attrs} aria-label="Comment">
+        ${ICONS.comment}<span class="action-label">Comment</span>
+      </button>
+      <button type="button" class="action-btn" data-action="music" ${attrs} aria-label="Play music" ${hasMusic ? "" : "disabled"}>
+        ${ICONS.music}<span class="action-label">Music</span>
+      </button>
+      <button type="button" class="action-btn" data-action="filter" ${attrs} aria-label="Change photo filter">
+        ${ICONS.filter}<span class="action-label">Filter</span>
+      </button>
+      <button type="button" class="action-btn" data-action="customize" ${attrs} aria-label="Customize entry">
+        ${ICONS.wand}<span class="action-label">Customize</span>
+      </button>
+      <button type="button" class="action-btn" data-action="share" ${attrs} aria-label="Share entry">
+        ${ICONS.share}<span class="action-label">Share</span>
+      </button>
+      <button type="button" class="action-btn" data-action="edit" ${attrs} aria-label="Edit entry">
+        ${ICONS.edit}<span class="action-label">Edit</span>
+      </button>
+      <button type="button" class="action-btn danger" data-action="delete" ${attrs} aria-label="Delete entry">
+        ${ICONS.trash}<span class="action-label">Delete</span>
+      </button>
+    </div>`;
+}
+
+/** Music mini player markup. */
+function musicBarHtml(entry) {
+  const src = musicSource(entry);
+  const m = entry.music;
+  const title = m.title || "Untitled song";
+  const artist = m.artist || (m.type === "upload" ? "Attached audio" : "Linked song");
+  return `
+    <div class="music-bar" data-entry="${entry.id}">
+      <button class="music-play" type="button" aria-label="Play or pause song">${ICONS.play}</button>
+      <div class="music-info">
+        <p class="music-title">${escapeHtml(title)}</p>
+        <p class="music-artist">${escapeHtml(artist)}</p>
+        <div class="music-progress">
+          <span class="music-progress-bar"><span class="music-progress-fill"></span></span>
+          <span class="music-time">0:00 / 0:00</span>
+        </div>
+      </div>
+    </div>`;
+}
+
+/** Attach all behavior to a built post card. */
+function wirePostCard(el, entry, code) {
+  const key = (code || state.room) + ":" + entry.id;
+
+  // Carousel navigation.
+  const carousel = el.querySelector(".carousel");
+  if (carousel) {
+    const prev = carousel.querySelector(".carousel-btn.prev");
+    const next = carousel.querySelector(".carousel-btn.next");
+    if (prev) prev.addEventListener("click", () => carouselGo(carousel, Number(carousel.dataset.index) - 1));
+    if (next) next.addEventListener("click", () => carouselGo(carousel, Number(carousel.dataset.index) + 1));
+    const zone = carousel.querySelector(".carousel-next-zone");
+    if (zone) zone.addEventListener("click", () => carouselGo(carousel, Number(carousel.dataset.index) + 1));
+    carousel.querySelectorAll(".carousel-dot").forEach((dot) => {
+      dot.addEventListener("click", () => carouselGo(carousel, Number(dot.dataset.dot)));
+    });
+    // Tap the right side of the image itself (outside the zone, e.g. video).
+    carousel.addEventListener("click", (e) => {
+      if (e.target.closest(".carousel-btn, .carousel-dot, video, .carousel-next-zone")) return;
+      const rect = carousel.getBoundingClientRect();
+      if (e.clientX - rect.left > rect.width * 0.55) {
+        carouselGo(carousel, Number(carousel.dataset.index) + 1);
+      }
+    });
+    // Open lightbox on image clicks (left side; right side advances).
+    carousel.querySelectorAll("img[data-lightbox]").forEach((img) => {
+      img.addEventListener("click", () => openLightbox(entry, code));
+    });
+  }
+
+  // Music player.
+  const playBtn = el.querySelector(".music-play");
+  if (playBtn) {
+    const src = musicSource(entry);
+    playBtn.addEventListener("click", async () => {
+      await AudioManager.toggle(key, src, {
+        playBtn,
+        progressFill: el.querySelector(".music-progress-fill"),
+        progressBar: el.querySelector(".music-progress-bar"),
+        timeLabel: el.querySelector(".music-time"),
+      });
+    });
+    // Keyboard access.
+    playBtn.addEventListener("keydown", async (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        await AudioManager.toggle(key, src, {
+          playBtn,
+          progressFill: el.querySelector(".music-progress-fill"),
+          progressBar: el.querySelector(".music-progress-bar"),
+          timeLabel: el.querySelector(".music-time"),
+        });
+      }
+    });
+  }
+
+  // VSCO action panel.
+  el.querySelectorAll(".action-btn").forEach((btn) => {
+    const action = btn.dataset.action;
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      switch (action) {
+        case "like":
+          await toggleLikeFor(entry, code);
+          break;
+        case "comment":
+          await openComments(entry, code);
+          break;
+        case "music": {
+          const src = musicSource(entry);
+          if (!src) {
+            toast("No song attached to this entry");
+            return;
+          }
+          const bar = el.querySelector(".music-bar");
+          await AudioManager.toggle(key, src, {
+            playBtn: bar && bar.querySelector(".music-play"),
+            progressFill: bar && bar.querySelector(".music-progress-fill"),
+            progressBar: bar && bar.querySelector(".music-progress-bar"),
+            timeLabel: bar && bar.querySelector(".music-time"),
+          });
+          break;
+        }
+        case "filter":
+          openFilterMenu(entry, el, code);
+          break;
+        case "customize":
+          openEntryStyleEditor(entry, code);
+          break;
+        case "share": {
+          const url = `${location.origin}${location.pathname}?room=${code || state.room}`;
+          await copyText(url, "Link copied");
+          break;
+        }
+        case "edit":
+          openComposer(entry);
+          break;
+        case "delete":
+          await handleDeleteFrom(entry, code);
+          break;
+      }
+    });
+  });
+
+  // Comment hint in the footer opens the thread.
+  const hint = el.querySelector(".post-comment-hint");
+  if (hint) hint.addEventListener("click", () => openComments(entry, code));
+
+  // Diary name opens the diary.
+  const diaryBtn = el.querySelector(".post-id[data-action='open-diary']");
+  if (diaryBtn) {
+    diaryBtn.addEventListener("click", () => enterRoom(diaryBtn.dataset.code, state.profile.name || ""));
+  }
+}
+
+/** Entry deletion that works from any screen (home feed or journal). */
+async function handleDeleteFrom(entry, code) {
+  if (!confirm("Delete this memory? There's no undo 🥲")) return;
+  try {
+    await safeAwait(DB.deleteEntry(code || state.room, entry.id));
+  } catch {
+    return;
+  }
+  if (state.room === (code || state.room) && state.journal) {
+    await refreshVisible();
+  } else {
+    state.feed = null;
+    await renderHome();
+  }
+  toast("Memory removed");
+}
+
+/* ---- filter & style quick-editors (from the action panel) ---- */
+
+function openFilterMenu(entry, cardEl, code) {
+  let menu = cardEl.querySelector(".filter-popover");
+  if (menu) {
+    menu.remove();
+    return;
+  }
+  document.querySelectorAll(".filter-popover").forEach((m) => m.remove());
+  menu = document.createElement("div");
+  menu.className = "filter-popover";
+  const current = slideFilter(entry, 0);
+  for (const f of FILTERS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "filter-chip" + (f.id === current ? " active" : "");
+    btn.textContent = f.label;
+    btn.addEventListener("click", async () => {
+      const s = { ...(entry.settings || {}) };
+      // Apply entry-wide (also fills per-media for consistency).
+      s.photoFilter = f.id;
+      s.mediaFilters = visualMedia(entry).map(() => f.id);
+      try {
+        await safeAwait(DB.patchEntry(code || state.room, entry.id, {
+          settings: JSON.stringify(s),
+        }));
+        Object.assign(entry.settings, s);
+        cardEl.querySelectorAll(".carousel-slide img, .carousel-slide video").forEach((m) => {
+          if (f.id) m.dataset.filter = f.id;
+          else delete m.dataset.filter;
+        });
+        menu.remove();
+        toast(f.id ? `${f.label} filter applied` : "Back to original");
+      } catch {
+        /* toast already shown */
+      }
+    });
+    menu.appendChild(btn);
+  }
+  cardEl.appendChild(menu);
+}
+
+function openEntryStyleEditor(entry, code) {
+  // Reuse the composer's style chips in a small prompt-based flow:
+  // the composer is the full editor; here we open it directly.
+  if (state.room === (code || state.room)) {
+    openComposer(entry);
+  } else {
+    // Entry from another diary on the Home feed: enter that diary first,
+    // then open the editor.
+    enterRoom(code, state.profile.name || "").then(() => openComposer(entry));
+  }
+}
+
+/* ---- timeline (journal screen) ---- */
+
+/** Apply the active filter tab and re-render the timeline. */
+function setFilter(filter) {
+  state.filter = filter;
+  document.querySelectorAll("#filter-tabs button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.filter === filter);
+  });
+  renderTimeline();
+}
+
+function entriesPassFilter(entry) {
+  if (state.filter === "media") return visualMedia(entry).length > 0;
+  if (state.filter === "reminders") return !!entry.reminder;
+  return true; // "all"
+}
+
+function renderTimeline() {
+  const j = state.journal;
+  if (!j) return;
+  const entries = [...j.entries]
+    .sort((a, b) => (b.date || "").localeCompare(a.date || ""))
+    .filter(entriesPassFilter);
+
+  const dueEntries = entries.filter(isDue);
+  const banner = $("#reminder-banner");
+  if (dueEntries.length) {
+    banner.textContent =
+      dueEntries.length === 1
+        ? `Time to revisit a memory — “${prettyDate(dueEntries[0].date)}” by ${dueEntries[0].author} is due today.`
+        : `${dueEntries.length} memories are due for a revisit today.`;
+    banner.classList.remove("hidden");
+  } else {
+    banner.classList.add("hidden");
+  }
+
+  const list = $("#timeline");
+  list.innerHTML = "";
+  $("#empty-state").classList.toggle("hidden", entries.length > 0);
+
+  for (const entry of entries) {
+    list.appendChild(buildPostCard(entry, { code: j.code, diary: null }));
+  }
+}
+
+/** Throwback renders the full post card with sound. */
+function renderThrowback(entry) {
+  const body = $("#throwback-body");
+  body.innerHTML = "";
+  const card = buildPostCard(entry, {
+    code: entry.diaryCode || state.room,
+    diary: entry.diaryCode ? entry : null,
+  });
+  card.style.border = "none";
+  body.appendChild(card);
+}
+
+/* ---- lightbox (carousel + sidebar) ---- */
+
+let lightboxEntry = null;
+let lightboxCode = "";
+
+function openLightbox(entry, code) {
+  lightboxEntry = entry;
+  lightboxCode = code || state.room;
+  const items = visualMedia(entry);
+
+  const stage = $("#lightbox-stage");
+  stage.innerHTML = carouselHtml(entry, items);
+  const carousel = stage.querySelector(".carousel");
+  const prev = carousel.querySelector(".carousel-btn.prev");
+  const next = carousel.querySelector(".carousel-btn.next");
+  if (prev) prev.addEventListener("click", () => carouselGo(carousel, Number(carousel.dataset.index) - 1));
+  if (next) next.addEventListener("click", () => carouselGo(carousel, Number(carousel.dataset.index) + 1));
+  carousel.querySelectorAll(".carousel-dot").forEach((dot) => {
+    dot.addEventListener("click", () => carouselGo(carousel, Number(dot.dataset.dot)));
+  });
+  carousel.addEventListener("click", (e) => {
+    if (e.target.closest(".carousel-btn, .carousel-dot, video")) return;
+    const rect = carousel.getBoundingClientRect();
+    if (e.clientX - rect.left > rect.width * 0.55) {
+      carouselGo(carousel, Number(carousel.dataset.index) + 1);
+    }
+  });
+
+  $("#lightbox-sidebar").innerHTML = actionPanelHtml(entry, { light: true, code: lightboxCode });
+  $("#lightbox-sidebar").querySelectorAll(".action-btn").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const action = btn.dataset.action;
+      if (action === "like") await toggleLikeFor(entry, lightboxCode);
+      else if (action === "comment") await openComments(entry, lightboxCode);
+      else if (action === "share") {
+        await copyText(`${location.origin}${location.pathname}?room=${lightboxCode}`, "Link copied");
+      } else if (action === "edit") {
+        closeLightbox();
+        openEntryStyleEditor(entry, lightboxCode);
+      } else if (action === "delete") {
+        closeLightbox();
+        await handleDeleteFrom(entry, lightboxCode);
+      } else if (action === "music") {
+        const src = musicSource(entry);
+        if (!src) {
+          toast("No song attached to this entry");
+          return;
+        }
+        await AudioManager.toggle(lightboxCode + ":" + entry.id, src, {
+          playBtn: document.querySelector("#throwback-body .music-play"),
+          progressFill: null,
+          progressBar: null,
+          timeLabel: null,
+        });
+      } else if (action === "filter") {
+        toast("Use the FILTER button on the post card to change filters.");
+      } else if (action === "customize") {
+        closeLightbox();
+        openEntryStyleEditor(entry, lightboxCode);
+      }
+    });
+  });
+
+  $("#lightbox").classList.remove("hidden");
+}
+
+function closeLightbox() {
+  $("#lightbox").classList.add("hidden");
+  $("#lightbox-stage").innerHTML = "";
+  $("#lightbox-sidebar").innerHTML = "";
+  lightboxEntry = null;
+  lightboxCode = "";
+}
+
+/* ============ 7. init ============ */
+
+/** Wire a helper action to every element carrying its .js-* class
+ *  (desktop rail, mobile bottom nav, and header buttons share them). */
+function wireAction(selector, handler) {
+  document.querySelectorAll(selector).forEach((el) => el.addEventListener("click", handler));
+}
+
+function wireEvents() {
+  $("#form-create").addEventListener("submit", handleCreate);
+  $("#form-join").addEventListener("submit", handleJoin);
+
+  wireAction(".js-home", () => goHome());
+  wireAction(".js-copy-link", () => copyInviteLink());
+  wireAction(".js-switch", () => openSwitcher());
+  wireAction(".js-throwback", () => openThrowback());
+  wireAction(".js-new-entry", () => openComposer());
+  wireAction(".js-customize", () => openCustomize());
+  wireAction(".js-theme", () => toggleTheme());
+
+  $("#btn-close-switcher").addEventListener("click", closeSwitcher);
+  $("#btn-new-from-switcher").addEventListener("click", async () => {
+    closeSwitcher();
+    await goHome();
+    $("#create-name").focus();
+  });
+  $("#switcher-modal").addEventListener("click", (e) => {
+    if (e.target.id === "switcher-modal") closeSwitcher();
+  });
+
+  $("#btn-close-composer").addEventListener("click", closeComposer);
+  $("#composer-modal").addEventListener("click", (e) => {
+    if (e.target.id === "composer-modal") closeComposer();
+  });
+
+  $("#btn-close-detail").addEventListener("click", closeDetail);
+  $("#detail-modal").addEventListener("click", (e) => {
+    if (e.target.id === "detail-modal") closeDetail();
+  });
+
+  $("#entry-photo").addEventListener("change", handleMediaPick);
+  $("#entry-audio").addEventListener("change", handleAudioPick);
+  $("#form-entry").addEventListener("submit", handleSaveEntry);
+
+  $("#btn-close-comments").addEventListener("click", closeComments);
+  $("#form-comment").addEventListener("submit", handleAddComment);
+  $("#comments-modal").addEventListener("click", (e) => {
+    if (e.target.id === "comments-modal") closeComments();
+  });
+
+  $("#btn-close-customize").addEventListener("click", closeCustomize);
+  $("#customize-modal").addEventListener("click", (e) => {
+    if (e.target.id === "customize-modal") closeCustomize();
+  });
+  $("#diary-avatar-input").addEventListener("change", handleDiaryAvatarPick);
+  $("#diary-cover-input").addEventListener("change", handleDiaryCoverPick);
+  $("#btn-remove-cover").addEventListener("click", removeCover);
+  $("#btn-save-customize").addEventListener("click", handleSaveCustomize);
+
+  $("#btn-close-modal").addEventListener("click", closeThrowback);
+  $("#btn-another").addEventListener("click", openThrowback);
+  $("#modal").addEventListener("click", (e) => {
+    if (e.target.id === "modal") closeThrowback();
+  });
+
+  $("#btn-close-lightbox").addEventListener("click", closeLightbox);
+  $("#lightbox").addEventListener("click", (e) => {
+    if (e.target.id === "lightbox") closeLightbox();
+  });
+
+  document.querySelectorAll("#filter-tabs button").forEach((btn) => {
+    btn.addEventListener("click", () => setFilter(btn.dataset.filter));
+  });
+
+  document.querySelectorAll("#music-source-tabs button").forEach((btn) => {
+    btn.addEventListener("click", () => setMusicSourceTab(btn.dataset.source));
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeThrowback();
+      closeSwitcher();
+      closeLightbox();
+      closeDetail();
+      closeComposer();
+      closeComments();
+      closeCustomize();
+    }
+  });
+}
+
+/** Detail modal kept for deep links; posts now render inline. */
+function openDetail(entry) {
+  const body = $("#detail-body");
+  body.innerHTML = "";
+  const card = buildPostCard(entry, { code: state.room, diary: null });
+  body.appendChild(card);
+  $("#detail-modal").classList.remove("hidden");
+}
+
+function closeDetail() {
+  $("#detail-modal").classList.add("hidden");
 }
 
 /**
  * Render the switchable journal list into a <ul>.
- * Works both on the landing page and inside the switcher modal.
+ * Works both inside the switcher modal.
  */
 async function renderJournalList(listEl, { inModal }) {
   let journals = [];
@@ -676,14 +2393,13 @@ async function renderJournalList(listEl, { inModal }) {
     li.className = "journal-row" + (j.code === state.room ? " current" : "");
     li.dataset.room = j.code;
     const count = j.entryCount === 1 ? "1 entry" : `${j.entryCount} entries`;
-    const initials = (j.name || "S")
-      .split(/\s+/)
-      .map((w) => w[0] || "")
-      .join("")
-      .slice(0, 2)
-      .toUpperCase();
+    const s = j.settings || {};
+    const icon = s.avatarAssetId
+      ? `<img class="journal-row-icon-img" src="/api/assets/${s.avatarAssetId}" alt="">`
+      : "";
+    const initials = initialsOf(j.name);
     li.innerHTML = `
-      <span class="journal-row-icon" aria-hidden="true">${initials || "S"}</span>
+      <span class="journal-row-icon" aria-hidden="true">${icon || initials}</span>
       <span class="journal-row-info">
         <p class="journal-row-title">${escapeHtml(j.name)}</p>
         <span class="journal-row-meta">
@@ -707,289 +2423,13 @@ async function renderJournalList(listEl, { inModal }) {
   }
 }
 
-function renderJournal() {
-  const j = state.journal;
-  $("#journal-name").textContent = j.name;
-  $("#journal-code").textContent = j.code;
-  $("#journal-type").textContent = j.type === "private" ? "Private" : "Shared";
-
-  // Circular emblem: first letters of the journal name.
-  const initials = (j.name || "S")
-    .split(/\s+/)
-    .map((w) => w[0] || "")
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-  $("#journal-emblem").textContent = initials || "S";
-
-  const count = j.entries.length;
-  $("#journal-meta").textContent =
-    `${j.type === "private" ? "PRIVATE JOURNAL" : "SHARED JOURNAL"} · CODE: ${j.code} · ` +
-    `${count === 1 ? "1 ENTRY" : `${count} ENTRIES`}`;
-
-  $("#members-line").textContent =
-    j.members.length > 1 ? `Kept by ${j.members.join(", ")}` : "Just you so far — invite your friends";
-  $("#entry-date").value = todayStr();
-  renderTimeline();
-}
-
-function isDue(entry) {
-  return !!entry.reminder && entry.reminder <= todayStr();
-}
-
-/** True if the entry has any visual media (new media array or legacy photo). */
-function entryMediaCount(entry) {
-  return (entry.media ? entry.media.length : 0) + (entry.photo ? 1 : 0);
-}
-
-/** The lead media object for a tile (first image/video, or legacy photo). */
-function entryLeadMedia(entry) {
-  if (entry.media && entry.media.length) return entry.media[0];
-  if (entry.photo) return { mimeType: "image/jpeg", url: entry.photo };
-  return null;
-}
-
-/** Open a photo fullscreen in the lightbox. */
-function openLightbox(src) {
-  $("#lightbox-img").src = src;
-  $("#lightbox").classList.remove("hidden");
-}
-
-function closeLightbox() {
-  $("#lightbox").classList.add("hidden");
-  $("#lightbox-img").src = "";
-}
-
-const PLAY_ICON = `<svg viewBox="0 0 12 12"><path d="M2 1.2v9.6l8-4.8z"/></svg>`;
-
-/**
- * Timeline tile HTML: media entries show the lead photo/video at natural
- * aspect ratio with a counter pill; text-only entries render as editorial
- * quote cards. Captions appear on a hover overlay (desktop) or always
- * (touch, via CSS).
- */
-function entryTileHtml(entry) {
-  const mediaCount = entryMediaCount(entry);
-  const lead = entryLeadMedia(entry);
-  const isVideoLead = lead && lead.mimeType && lead.mimeType.startsWith("video/");
-  const hasVideo = (entry.media || []).some((m) => m.mimeType && m.mimeType.startsWith("video/"));
-
-  if (lead) {
-    const mediaTag = isVideoLead
-      ? `<video muted playsinline preload="metadata" src="${lead.url}"></video>`
-      : `<img src="${lead.url}" alt="Memory photo by ${escapeHtml(entry.author)}" loading="lazy">`;
-    const snippet = (entry.text || "").slice(0, 90);
-    return `
-      <div class="tile-media">
-        ${mediaTag}
-        ${mediaCount > 1 ? `<span class="media-count">1/${mediaCount}</span>` : ""}
-        ${hasVideo ? `<span class="media-play">${PLAY_ICON}</span>` : ""}
-        <div class="tile-overlay">
-          <span class="ov-author">${escapeHtml(entry.author)}</span>
-          <span class="ov-date">${prettyDate(entry.date)}</span>
-          ${snippet ? `<p class="ov-text">${escapeHtml(snippet)}</p>` : ""}
-        </div>
-      </div>`;
-  }
-
-  // Text-only editorial quote card.
-  return `
-    <p class="tile-quote">${escapeHtml(entry.text || "")}</p>
-    <div class="tile-meta">
-      <span>${escapeHtml(entry.author)}</span>
-      <span>· ${prettyDate(entry.date)}</span>
-      ${
-        entry.reminder
-          ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">REVISIT ${prettyDate(entry.reminder)}</span>`
-          : ""
-      }
-    </div>`;
-}
-
-/** Render the Entry Detail modal for one entry. */
-function openDetail(entry) {
-  const body = $("#detail-body");
-  const mediaCount = entryMediaCount(entry);
-  const items = [];
-
-  if (entry.photo) {
-    items.push({ mimeType: "image/jpeg", url: entry.photo });
-  }
-  for (const m of entry.media || []) items.push(m);
-
-  const mediaHtml = items
-    .map((m) => {
-      if (m.mimeType && m.mimeType.startsWith("video/")) {
-        return `<video controls playsinline preload="metadata" src="${m.url}"></video>`;
-      }
-      return `<img src="${m.url}" alt="Memory photo by ${escapeHtml(entry.author)}" data-lightbox>`;
-    })
-    .join("");
-
-  body.innerHTML = `
-    ${items.length ? `<div class="detail-media">${mediaHtml}</div>` : ""}
-    <div class="detail-info">
-      <p class="detail-meta">${escapeHtml(entry.author)} · ${prettyDate(entry.date)}${
-        mediaCount > 1 ? ` · ${mediaCount} FILES` : ""
-      }</p>
-      <p class="detail-text">${escapeHtml(entry.text || "")}</p>
-      <div class="detail-foot">
-        ${
-          entry.reminder
-            ? `<span class="reminder-chip${isDue(entry) ? " due" : ""}">REVISIT ${prettyDate(entry.reminder)}</span>`
-            : ""
-        }
-        <button class="btn-delete" data-id="${entry.id}">Remove</button>
-      </div>
-    </div>`;
-  body.querySelectorAll("img[data-lightbox]").forEach((img) =>
-    img.addEventListener("click", () => openLightbox(img.src))
-  );
-  body.querySelector(".btn-delete").addEventListener("click", () => {
-    closeDetail();
-    handleDelete(entry.id);
-  });
-  $("#detail-modal").classList.remove("hidden");
-}
-
-function closeDetail() {
-  $("#detail-modal").classList.add("hidden");
-}
-
-/** Apply the active filter tab and re-render the timeline. */
-function setFilter(filter) {
-  state.filter = filter;
-  document.querySelectorAll("#filter-tabs button").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.filter === filter);
-  });
-  renderTimeline();
-}
-
-function entriesPassFilter(entry) {
-  if (state.filter === "media") return entryMediaCount(entry) > 0;
-  if (state.filter === "reminders") return !!entry.reminder;
-  return true; // "all"
-}
-
-function renderTimeline() {
-  const j = state.journal;
-  const entries = [...j.entries]
-    .sort((a, b) => (b.date || "").localeCompare(a.date || ""))
-    .filter(entriesPassFilter);
-
-  const dueEntries = entries.filter(isDue);
-  const banner = $("#reminder-banner");
-  if (dueEntries.length) {
-    banner.textContent =
-      dueEntries.length === 1
-        ? `Time to revisit a memory — “${prettyDate(dueEntries[0].date)}” by ${dueEntries[0].author} is due today.`
-        : `${dueEntries.length} memories are due for a revisit today.`;
-    banner.classList.remove("hidden");
-  } else {
-    banner.classList.add("hidden");
-  }
-
-  const list = $("#timeline");
-  list.innerHTML = "";
-  $("#empty-state").classList.toggle("hidden", entries.length > 0);
-
-  for (const entry of entries) {
-    const li = document.createElement("li");
-    const hasMedia = entryMediaCount(entry) > 0;
-    li.className =
-      "entry " + (hasMedia ? "entry-media" : "entry-text") + (isDue(entry) ? " entry-due" : "");
-    li.dataset.id = entry.id;
-    li.innerHTML = entryTileHtml(entry);
-    // Whole tile opens the detail modal.
-    li.addEventListener("click", (e) => {
-      if (e.target.closest(".btn-delete")) return;
-      openDetail(entry);
-    });
-    list.appendChild(li);
-  }
-}
-
-/** Throwback reuses the timeline tile + detail rendering. */
-function renderThrowback(entry) {
-  $("#throwback-body").innerHTML = "";
-  const li = document.createElement("li");
-  const hasMedia = entryMediaCount(entry) > 0;
-  li.className =
-    "entry " + (hasMedia ? "entry-media" : "entry-text") + (isDue(entry) ? " entry-due" : "");
-  li.innerHTML = entryTileHtml(entry);
-  $("#throwback-body").appendChild(li);
-}
-
-/* ============ 6. init ============ */
-
-/** Wire a helper action to every element carrying its .js-* class
- *  (desktop rail, mobile bottom nav, and header buttons share them). */
-function wireAction(selector, handler) {
-  document.querySelectorAll(selector).forEach((el) => el.addEventListener("click", handler));
-}
-
-function wireEvents() {
-  $("#form-create").addEventListener("submit", handleCreate);
-  $("#form-join").addEventListener("submit", handleJoin);
-
-  wireAction(".js-home", () => goHome());
-  wireAction(".js-copy-link", () => copyInviteLink());
-  wireAction(".js-switch", () => openSwitcher());
-  wireAction(".js-throwback", () => openThrowback());
-  wireAction(".js-new-entry", () => openComposer());
-
-  $("#btn-close-switcher").addEventListener("click", closeSwitcher);
-  $("#btn-new-from-switcher").addEventListener("click", async () => {
-    closeSwitcher();
-    await goHome();
-    $("#create-name").focus();
-  });
-  $("#switcher-modal").addEventListener("click", (e) => {
-    if (e.target.id === "switcher-modal") closeSwitcher();
-  });
-
-  $("#btn-close-composer").addEventListener("click", closeComposer);
-  $("#composer-modal").addEventListener("click", (e) => {
-    if (e.target.id === "composer-modal") closeComposer();
-  });
-
-  $("#btn-close-detail").addEventListener("click", closeDetail);
-  $("#detail-modal").addEventListener("click", (e) => {
-    if (e.target.id === "detail-modal") closeDetail();
-  });
-
-  $("#entry-photo").addEventListener("change", handleMediaPick);
-  $("#form-entry").addEventListener("submit", handleAddEntry);
-
-  $("#btn-close-modal").addEventListener("click", closeThrowback);
-  $("#btn-another").addEventListener("click", openThrowback);
-  $("#modal").addEventListener("click", (e) => {
-    if (e.target.id === "modal") closeThrowback();
-  });
-
-  $("#btn-close-lightbox").addEventListener("click", closeLightbox);
-  $("#lightbox").addEventListener("click", (e) => {
-    if (e.target.id === "lightbox") closeLightbox();
-  });
-
-  document.querySelectorAll("#filter-tabs button").forEach((btn) => {
-    btn.addEventListener("click", () => setFilter(btn.dataset.filter));
-  });
-
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      closeThrowback();
-      closeSwitcher();
-      closeLightbox();
-      closeDetail();
-      closeComposer();
-    }
-  });
-}
-
 async function init() {
   wireEvents();
   state.profile = DB.loadProfile();
+  setTheme(
+    document.documentElement.dataset.theme === "dark" ? "dark" : "light",
+    { persist: false }
+  );
 
   // An invite link (?room=CODE) always takes priority: it either
   // rejoins instantly (if we know this room) or pre-fills the join form.
@@ -1001,10 +2441,10 @@ async function init() {
         await enterRoom(room, state.profile.name || "");
         return;
       }
+      await renderHome();
+      showScreen("home");
       $("#join-code").value = room;
       $("#join-name").focus();
-      await renderLanding();
-      showScreen("landing");
       return;
     }
   }
@@ -1018,10 +2458,11 @@ async function init() {
     }
   }
 
-  await renderLanding();
-  showScreen("landing");
-  if (state.profile.name) $("#create-your-name").value = state.profile.name;
-  $("#create-your-name").focus();
+  await renderHome();
+  showScreen("home");
+  if (!state.profile.rooms.length && state.profile.name) {
+    $("#create-your-name").value = state.profile.name;
+  }
 }
 
 init().catch((err) => {

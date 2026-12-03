@@ -1,76 +1,104 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="description" content="A shared editorial diary for best friends — photos, videos and memories in one quiet place.">
+  <meta name="description" content="A shared editorial diary for best friends — photos, videos, music and memories in one quiet place.">
   <title>Shared Diary Entries</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%230D0D0D'/><text x='50' y='68' font-family='monospace' font-size='52' fill='%23FFFFFF' text-anchor='middle'>S</text></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@500;600&family=Lora:ital,wght@0,400;0,600;1,400&family=Special+Elite&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <script>
+    // Apply the saved theme before first paint to avoid a flash.
+    try {
+      var t = localStorage.getItem("diaryEntries.theme");
+      if (t === "dark" || (!t && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches)) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    } catch (e) {}
+  </script>
 </head>
 <body>
 
-  <!-- ============ Landing screen ============ -->
-  <section id="screen-landing" class="screen screen-landing">
-    <header class="hero">
-      <div class="brand-mark" aria-hidden="true">S</div>
-      <h1>Shared Diary Entries</h1>
-      <p class="tagline">A quiet, shared place for your best photos, videos &amp; memories — kept out of the messy group chat.</p>
+  <!-- ============ Home screen (unified feed + stories bar) ============ -->
+  <section id="screen-home" class="screen screen-home hidden">
+    <header class="home-header">
+      <span class="home-brand">SDE</span>
+      <button class="theme-toggle js-theme" type="button" aria-label="Toggle dark mode" title="Toggle dark mode">
+        <span class="theme-toggle-sun" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2.1 2.1M17.4 17.4l2.1 2.1M19.5 4.5l-2.1 2.1M6.6 17.4l-2.1 2.1"/></svg>
+        </span>
+        <span class="theme-toggle-moon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg>
+        </span>
+      </button>
     </header>
 
-    <div id="my-journals-card" class="card hidden">
-      <h2 class="card-title">MY JOURNALS</h2>
-      <ul id="journals-list" class="journals-list"></ul>
+    <!-- Diaries "stories" bar -->
+    <div class="stories-bar-wrap">
+      <div id="stories-bar" class="stories-bar" aria-label="Diaries"></div>
     </div>
 
-    <div class="card">
-      <h2 class="card-title">START A NEW JOURNAL</h2>
-      <form id="form-create">
-        <label class="field">
-          <span>Journal name</span>
-          <input id="create-name" type="text" maxlength="40" placeholder="e.g. Summer 2026" required>
-        </label>
-        <label class="field">
-          <span>Your display name</span>
-          <input id="create-your-name" type="text" maxlength="24" placeholder="e.g. Mia" required>
-        </label>
-        <fieldset class="type-picker">
-          <legend>Who can see it?</legend>
-          <label class="type-option">
-            <input type="radio" name="type" value="shared" checked>
-            <span>Shared<br><small>Invite friends with a link</small></span>
+    <!-- Onboarding forms (only when the visitor has no diaries yet) -->
+    <div id="onboarding" class="home-onboarding hidden">
+      <header class="hero">
+        <div class="brand-mark" aria-hidden="true">S</div>
+        <h1>Shared Diary Entries</h1>
+        <p class="tagline">A quiet, shared place for your best photos, videos &amp; music — kept out of the messy group chat.</p>
+      </header>
+
+      <div class="card">
+        <h2 class="card-title">START A NEW JOURNAL</h2>
+        <form id="form-create">
+          <label class="field">
+            <span>Journal name</span>
+            <input id="create-name" type="text" maxlength="40" placeholder="e.g. Summer 2026" required>
           </label>
-          <label class="type-option">
-            <input type="radio" name="type" value="private">
-            <span>Private<br><small>Just for me</small></span>
+          <label class="field">
+            <span>Your display name</span>
+            <input id="create-your-name" type="text" maxlength="24" placeholder="e.g. Mia" required>
           </label>
-        </fieldset>
-        <button class="btn btn-primary btn-block" type="submit">Create journal</button>
-      </form>
+          <fieldset class="type-picker">
+            <legend>Who can see it?</legend>
+            <label class="type-option">
+              <input type="radio" name="type" value="shared" checked>
+              <span>Shared<br><small>Invite friends with a link</small></span>
+            </label>
+            <label class="type-option">
+              <input type="radio" name="type" value="private">
+              <span>Private<br><small>Just for me</small></span>
+            </label>
+          </fieldset>
+          <button class="btn btn-primary btn-block" type="submit">Create journal</button>
+        </form>
+      </div>
+
+      <div class="or-divider"><span>OR JOIN ONE</span></div>
+
+      <div class="card">
+        <h2 class="card-title">JOIN A JOURNAL</h2>
+        <form id="form-join">
+          <label class="field">
+            <span>Room code</span>
+            <input id="join-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Your display name</span>
+            <input id="join-name" type="text" maxlength="24" placeholder="e.g. Asha" required>
+          </label>
+          <button class="btn btn-primary btn-block" type="submit">Join journal</button>
+          <p id="join-error" class="error hidden"></p>
+        </form>
+      </div>
+
+      <footer class="landing-foot">No accounts, no passwords — just a code between friends.</footer>
     </div>
 
-    <div class="or-divider"><span>OR JOIN ONE</span></div>
-
-    <div class="card">
-      <h2 class="card-title">JOIN A JOURNAL</h2>
-      <form id="form-join">
-        <label class="field">
-          <span>Room code</span>
-          <input id="join-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters" autocomplete="off">
-        </label>
-        <label class="field">
-          <span>Your display name</span>
-          <input id="join-name" type="text" maxlength="24" placeholder="e.g. Asha" required>
-        </label>
-        <button class="btn btn-primary btn-block" type="submit">Join journal</button>
-        <p id="join-error" class="error hidden"></p>
-      </form>
-    </div>
-
-    <footer class="landing-foot">No accounts, no passwords — just a code between friends.</footer>
+    <!-- The unified chronological feed -->
+    <div id="home-feed" class="home-feed"></div>
+    <p id="home-empty" class="empty hidden">No memories yet.<br>Open a diary above and post the first one.</p>
   </section>
 
   <!-- ============ Journal screen ============ -->
@@ -78,7 +106,7 @@
 
     <!-- Desktop left rail -->
     <nav class="rail" aria-label="Journal actions">
-      <button class="rail-btn rail-brand js-home" type="button" data-tip="Home" aria-label="Home">
+      <button class="rail-btn rail-brand js-home" type="button" data-tip="Home Feed" aria-label="Home Feed">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="16" height="16"/><path d="M9 15V9h4a2 2 0 0 1 0 4H9"/></svg>
       </button>
       <div class="rail-spacer" aria-hidden="true"></div>
@@ -91,6 +119,12 @@
       <button class="rail-btn js-throwback" type="button" data-tip="Random Throwback" aria-label="Random Throwback">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
       </button>
+      <button class="rail-btn js-customize" type="button" data-tip="Customize Diary" aria-label="Customize Diary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
+      </button>
+      <button class="rail-btn js-theme" type="button" data-tip="Dark / Light Mode" aria-label="Toggle dark mode">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2.1 2.1M17.4 17.4l2.1 2.1M19.5 4.5l-2.1 2.1M6.6 17.4l-2.1 2.1"/></svg>
+      </button>
       <button class="rail-btn js-copy-link" type="button" data-tip="Copy Invite Link" aria-label="Copy Invite Link">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></svg>
       </button>
@@ -99,6 +133,14 @@
     <!-- Mobile top bar -->
     <div class="topbar">
       <button class="topbar-brand js-home" type="button" aria-label="Home">SDE</button>
+      <button class="theme-toggle js-theme" type="button" aria-label="Toggle dark mode">
+        <span class="theme-toggle-sun" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2.1 2.1M17.4 17.4l2.1 2.1M19.5 4.5l-2.1 2.1M6.6 17.4l-2.1 2.1"/></svg>
+        </span>
+        <span class="theme-toggle-moon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg>
+        </span>
+      </button>
     </div>
 
     <!-- Mobile bottom navigation -->
@@ -118,14 +160,15 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
         <span>Throwback</span>
       </button>
-      <button class="nav-item js-copy-link" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></svg>
-        <span>Share</span>
+      <button class="nav-item js-customize" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
+        <span>Customize</span>
       </button>
     </nav>
 
     <div class="journal-wrap">
-      <header class="journal-header">
+      <header class="journal-header" id="journal-header">
+        <div class="journal-cover" id="journal-cover" aria-hidden="true"></div>
         <div class="emblem" id="journal-emblem" aria-hidden="true">S</div>
         <h2 id="journal-name"></h2>
         <p class="journal-meta" id="journal-meta"></p>
@@ -134,6 +177,7 @@
         <span id="journal-code" class="visually-hidden"></span>
         <div class="action-row">
           <button class="btn btn-primary js-new-entry" type="button">+ New Entry</button>
+          <button class="btn btn-outline js-customize" type="button">Customize</button>
           <button class="btn btn-outline js-copy-link" type="button">Copy Invite Link</button>
         </div>
         <div class="filter-tabs" id="filter-tabs" role="tablist">
@@ -145,7 +189,7 @@
 
       <div id="reminder-banner" class="reminder-banner hidden" role="status"></div>
 
-      <ul id="timeline" class="timeline"></ul>
+      <ul id="timeline" class="timeline feed-list"></ul>
       <p id="empty-state" class="empty hidden">Nothing here yet.<br>Post the first memory — future-you will be grateful.</p>
     </div>
   </section>
@@ -179,6 +223,59 @@
           <label for="entry-photo" class="photo-label" id="photo-label">Add photos / video</label>
           <p class="photo-hint">UP TO 5 FILES · 15 MB EACH</p>
           <div id="photo-previews" class="photo-previews"></div>
+          <div id="filter-picker" class="filter-picker hidden">
+            <p class="filter-picker-title">PHOTO FILTER</p>
+            <div class="filter-chips" id="filter-chips"></div>
+          </div>
+        </div>
+        <div class="composer-section">
+          <p class="card-title">MUSIC <small>(OPTIONAL)</small></p>
+          <div class="music-source-tabs" id="music-source-tabs">
+            <button type="button" data-source="upload" class="active">Upload</button>
+            <button type="button" data-source="url">Link</button>
+            <button type="button" data-source="none">None</button>
+          </div>
+          <div id="music-upload-panel">
+            <input type="file" id="entry-audio" accept="audio/*" class="visually-hidden">
+            <label for="entry-audio" class="photo-label" id="audio-label">Attach a song</label>
+            <p class="photo-hint">AUDIO FILE · UP TO 15 MB</p>
+            <p id="music-file-name" class="music-file-name"></p>
+          </div>
+          <div id="music-url-panel" class="hidden">
+            <label class="field">
+              <span>Audio URL</span>
+              <input id="music-url" type="text" placeholder="https://…/song.mp3" inputmode="url">
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Song title</span>
+              <input id="music-title" type="text" maxlength="120" placeholder="e.g. Sunday Morning">
+            </label>
+            <label class="field">
+              <span>Artist</span>
+              <input id="music-artist" type="text" maxlength="120" placeholder="e.g. Maroon 5">
+            </label>
+          </div>
+        </div>
+        <div class="composer-section">
+          <p class="card-title">ENTRY STYLE <small>(OPTIONAL)</small></p>
+          <div class="field">
+            <span>Font</span>
+            <div class="style-chips" id="entry-font-chips"></div>
+          </div>
+          <div class="field">
+            <span>Text color</span>
+            <div class="color-dots" id="entry-text-colors"></div>
+          </div>
+          <div class="field">
+            <span>Card tint</span>
+            <div class="color-dots" id="entry-tint-colors"></div>
+          </div>
+          <div class="field">
+            <span>Stickers</span>
+            <div class="sticker-picker" id="entry-sticker-picker"></div>
+          </div>
         </div>
         <button class="btn btn-primary btn-block" type="submit" id="btn-save-entry">Post Entry</button>
       </form>
@@ -193,9 +290,82 @@
     </div>
   </div>
 
+  <!-- ============ Comments modal ============ -->
+  <div id="comments-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="comments-title">
+    <div class="modal-card">
+      <button class="modal-close" id="btn-close-comments" type="button" aria-label="Close">✕</button>
+      <p class="modal-kicker" id="comments-title">COMMENTS</p>
+      <ul id="comments-list" class="comments-list"></ul>
+      <form id="form-comment">
+        <label class="field">
+          <span>Your name</span>
+          <input id="comment-author" type="text" maxlength="24" placeholder="Your name">
+        </label>
+        <label class="field">
+          <span>Comment</span>
+          <textarea id="comment-text" rows="2" maxlength="1000" placeholder="Say something sweet…"></textarea>
+        </label>
+        <button class="btn btn-primary btn-block" type="submit" id="btn-post-comment">Post Comment</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============ Customize diary modal ============ -->
+  <div id="customize-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="customize-title">
+    <div class="modal-card customize-card">
+      <button class="modal-close" id="btn-close-customize" type="button" aria-label="Close">✕</button>
+      <p class="modal-kicker" id="customize-title">CUSTOMIZE DIARY</p>
+
+      <div class="customize-preview-wrap">
+        <div class="customize-preview" id="customize-preview">
+          <div class="customize-preview-cover" id="customize-preview-cover"></div>
+          <div class="customize-preview-avatar" id="customize-preview-avatar">S</div>
+          <div class="customize-preview-stickers" id="customize-preview-stickers"></div>
+        </div>
+        <p class="customize-hint">DRAG STICKERS TO REPOSITION · CLICK TO PLACE NEW ONES</p>
+      </div>
+
+      <div class="customize-grid">
+        <div class="field">
+          <span>Profile picture</span>
+          <input type="file" id="diary-avatar-input" accept="image/*" class="visually-hidden">
+          <label for="diary-avatar-input" class="photo-label">Upload picture</label>
+        </div>
+        <div class="field">
+          <span>Cover image</span>
+          <input type="file" id="diary-cover-input" accept="image/*" class="visually-hidden">
+          <label for="diary-cover-input" class="photo-label">Upload cover</label>
+          <button type="button" class="btn btn-outline btn-small" id="btn-remove-cover">Remove cover</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <span>Background <small>(used when there's no cover)</small></span>
+        <div class="bg-picker" id="bg-picker"></div>
+      </div>
+
+      <div class="field">
+        <span>Diary font</span>
+        <div class="style-chips" id="diary-font-chips"></div>
+      </div>
+
+      <div class="field">
+        <span>Accent color</span>
+        <div class="color-dots" id="diary-accent-colors"></div>
+      </div>
+
+      <div class="field">
+        <span>Stickers</span>
+        <div class="sticker-picker" id="diary-sticker-picker"></div>
+      </div>
+
+      <button class="btn btn-primary btn-block" type="button" id="btn-save-customize">Save Look</button>
+    </div>
+  </div>
+
   <!-- ============ Throwback modal ============ -->
   <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <div class="modal-card">
+    <div class="modal-card throwback-card">
       <button class="modal-close" id="btn-close-modal" type="button" aria-label="Close">✕</button>
       <p class="modal-kicker" id="modal-title">THROWBACK</p>
       <div id="throwback-body"></div>
@@ -205,10 +375,11 @@
     </div>
   </div>
 
-  <!-- ============ Fullscreen photo lightbox ============ -->
+  <!-- ============ Fullscreen photo lightbox (carousel) ============ -->
   <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Photo viewer">
     <button class="lightbox-close" id="btn-close-lightbox" type="button" aria-label="Close">✕</button>
-    <img id="lightbox-img" alt="Photo">
+    <div class="lightbox-stage" id="lightbox-stage"></div>
+    <div class="lightbox-sidebar" id="lightbox-sidebar"></div>
   </div>
 
   <!-- ============ Journal switch modal ============ -->
