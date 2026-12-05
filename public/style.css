@@ -351,18 +351,18 @@ input#join-code {
 }
 .journal-row-remove:hover { color: var(--ink); border-color: var(--hairline); }
 
-/* ---------- Desktop left rail ---------- */
+/* ---------- Desktop left sidebar (VSCO-style, 200px with labels) ---------- */
 
 .rail {
   display: none;
   position: fixed;
   top: 0; left: 0; bottom: 0;
-  width: 68px;
+  width: 200px;
   background: var(--rail-bg);
   flex-direction: column;
-  align-items: center;
-  padding: 18px 0;
-  gap: 6px;
+  align-items: stretch;
+  padding: 24px 14px 24px;
+  gap: 2px;
   z-index: 40;
 }
 
@@ -374,45 +374,44 @@ input#join-code {
 .rail-spacer { flex: 1; }
 
 .rail-btn {
-  position: relative;
-  width: 44px;
-  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
   border: none;
   background: transparent;
   color: var(--rail-inactive);
-  border-radius: 50%;
+  border-radius: 4px;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   transition: color 0.15s, background 0.15s;
 }
-.rail-btn:hover { color: var(--rail-fg); background: rgba(255, 255, 255, 0.08); }
+.rail-btn:hover { color: var(--rail-fg); background: rgba(255, 255, 255, 0.07); }
 
-.rail-btn svg { width: 21px; height: 21px; }
+.rail-btn svg { width: 21px; height: 21px; flex-shrink: 0; }
 
-/* hover tooltips */
-.rail-btn::after {
-  content: attr(data-tip);
-  position: absolute;
-  left: calc(100% + 12px);
-  top: 50%;
-  transform: translateY(-50%);
-  background: var(--ink-solid);
-  color: #fff;
+.rail-label {
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 13px;
   font-weight: 500;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  padding: 5px 10px;
-  border-radius: 2px;
   white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.rail-btn:hover::after { opacity: 1; }
+
+.rail-brand .rail-label {
+  font-family: var(--sans);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  font-size: 14px;
+}
+
+/* Active/inactive link states are driven by JS hover + :focus-visible. */
+.rail-btn:active { color: var(--rail-fg); background: rgba(255, 255, 255, 0.12); }
+.rail-btn:focus-visible { outline: 2px solid var(--rail-fg); outline-offset: -2px; }
 
 /* ---------- Mobile top bar & bottom nav ---------- */
 
@@ -504,13 +503,12 @@ input#join-code {
 
 .journal-header {
   text-align: center;
-  padding: 32px 20px 0;
   margin-bottom: 28px;
 }
 
 .emblem {
-  width: 72px;
-  height: 72px;
+  width: 84px;
+  height: 84px;
   margin: 0 auto 16px;
   display: flex;
   align-items: center;
@@ -519,7 +517,7 @@ input#join-code {
   color: #fff;
   border-radius: 50%;
   font-family: var(--mono);
-  font-size: 1.7rem;
+  font-size: 1.8rem;
   font-weight: 500;
 }
 
@@ -1067,14 +1065,13 @@ input#join-code {
   .rail { display: flex; }
   .topbar, .bottom-nav { display: none; }
 
-  /* The shared rail overlays every screen, so both the journal wrap and
-   * the home screen clear its 68px column on desktop. */
-  .journal-wrap { padding-left: 68px; }
+  /* The shared 200px sidebar overlays every screen, so both the journal
+   * wrap and the home screen clear its column on desktop. */
+  .journal-wrap { padding-left: 200px; }
 
-  .screen-home { padding-left: 88px; }
+  .screen-home { padding-left: 200px; }
 
   .screen-journal { padding-top: 40px; }
-  .screen-journal .journal-header { padding-top: 0; }
 
   .reminder-banner { margin: 0 24px 24px; }
 }
@@ -1088,7 +1085,8 @@ input#join-code {
 
 /* Small phones: tighten gutters, keep 2 columns, no overflow */
 @media (max-width: 420px) {
-  .journal-header { padding: 24px 14px 0; }
+  .journal-header-inner { padding: 40px 14px 0; }
+  .journal-banner { height: 190px; }
   .hero h1 { font-size: 1.55rem; }
   #journal-name { font-size: 1.5rem; }
   .field-row { grid-template-columns: 1fr; }
@@ -1101,7 +1099,6 @@ input#join-code {
 /* Desktop hover effects only where hover exists */
 @media (hover: none) {
   .entry-media .tile-overlay { opacity: 1; } /* always show caption on touch */
-  .rail-btn::after { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1784,47 +1781,158 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
   margin-left: 0;
 }
 
-/* ---------- Journal header with cover / custom font ---------- */
+/* ---------- Journal header (VSCO editorial profile) ----------
+ * #journal-wrap carries the profile theme:
+ *   --profile-accent / --profile-surface / --profile-tint / --profile-border
+ * and data-finish (clean|grainy|shiny|paper|gradient) selects the texture. */
+
+#journal-wrap {
+  --profile-accent: #0D0D0D;
+  --profile-surface: transparent;
+  --profile-tint: transparent;
+  --profile-border: var(--hairline);
+  --profile-gradient: linear-gradient(180deg, var(--profile-tint), transparent 70%);
+  position: relative;
+  background: var(--canvas);
+}
 
 .journal-header { position: relative; }
 
-.journal-cover {
+.journal-banner {
   position: absolute;
   inset: 0 0 auto 0;
-  height: 130px;
-  background-size: cover;
-  background-position: center;
+  height: 240px;
+  overflow: hidden;
+  z-index: 0;
+  background: var(--profile-tint);
+}
+
+.journal-cover {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  opacity: 0;
+  transition: opacity 0.2s;
   z-index: 0;
 }
-.journal-cover::after {
+
+/* Finish / texture overlays on the profile background + banner. */
+.journal-finish {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+#journal-wrap[data-finish="grainy"] .journal-banner .journal-finish {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/><feColorMatrix type='saturate' values='0'/></filter><rect width='140' height='140' filter='url(%23n)' opacity='0.16'/></svg>");
+  background-size: 140px 140px;
+  mix-blend-mode: multiply;
+}
+
+#journal-wrap[data-finish="shiny"] .journal-finish {
+  background:
+    linear-gradient(115deg, rgba(255,255,255,0) 34%, rgba(255,255,255,0.45) 48%, rgba(255,255,255,0.08) 55%, rgba(255,255,255,0.34) 68%, rgba(255,255,255,0) 78%);
+}
+#journal-wrap[data-finish="shiny"] .journal-cover {
+  filter: saturate(1.06) contrast(1.04);
+}
+
+#journal-wrap[data-finish="paper"] .journal-banner .journal-finish {
+  background:
+    repeating-linear-gradient(0deg, rgba(120, 100, 80, 0.05) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(120, 100, 80, 0.04) 0 1px, transparent 1px 4px);
+  box-shadow: inset 0 0 60px rgba(180, 160, 120, 0.12);
+}
+
+#journal-wrap[data-finish="gradient"] .journal-banner {
+  background: linear-gradient(150deg, var(--profile-tint), var(--profile-surface) 55%, transparent);
+}
+#journal-wrap[data-finish="gradient"] .journal-banner .journal-finish {
+  background: radial-gradient(120% 70% at 80% 0%, rgba(255,255,255,0.25), transparent 60%);
+}
+
+/* The rest of the profile canvas picks up a whisper of the accent too. */
+#journal-wrap[data-finish="grainy"]::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(to bottom, rgba(0,0,0,0.08), rgba(0,0,0,0.18));
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/><feColorMatrix type='saturate' values='0'/></filter><rect width='140' height='140' filter='url(%23n)' opacity='0.10'/></svg>");
+  background-size: 140px 140px;
+  mix-blend-mode: multiply;
+}
+
+#journal-wrap[data-finish="paper"] {
+  background: linear-gradient(180deg, #FBF8F3, var(--canvas) 400px);
 }
 
 #journal-header {
   position: relative;
-  padding-top: 60px;
-  border-bottom: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--profile-border);
+  text-align: center;
+}
+
+.journal-header-inner {
+  position: relative;
+  z-index: 3;
+  padding: 56px 20px 0;
 }
 
 .journal-stickers {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: 4;
   pointer-events: none;
 }
+
 .journal-sticker {
   position: absolute;
-  font-size: 26px;
+  font-size: 28px;
   transform: translate(-50%, -50%);
   user-select: none;
+  touch-action: none;
+  pointer-events: none;
 }
+.journal-stickers.editing .journal-sticker {
+  cursor: grab;
+  pointer-events: auto;
+}
+.journal-stickers.editing .journal-sticker:active { cursor: grabbing; }
+
+/* Per-sticker −/+ size, rotate and remove buttons (edit mode only). */
+.sticker-tools {
+  position: absolute;
+  top: -14px;
+  right: -14px;
+  display: none;
+  gap: 2px;
+  pointer-events: auto;
+}
+.journal-stickers.editing .sticker-tools { display: flex; }
+.sticker-tools button {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(13, 13, 13, 0.85);
+  color: #fff;
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sticker-tools button:hover { background: var(--ink-solid); }
 
 .emblem {
   position: relative;
   z-index: 1;
+  width: 84px;
+  height: 84px;
   border: 3px solid var(--canvas);
 }
 #journal-header .emblem { overflow: hidden; }
@@ -1833,6 +1941,34 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
 #journal-name, #journal-meta, .members-line, .action-row, .filter-tabs {
   position: relative;
   z-index: 1;
+}
+
+/* Accent-driven pills: solid CTA and outlined buttons. */
+#journal-wrap .profile-cta {
+  background: var(--profile-accent);
+  border-color: var(--profile-accent);
+  color: #fff;
+}
+#journal-wrap .profile-cta:hover { filter: brightness(1.12); }
+
+#journal-wrap .profile-outline {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--profile-accent);
+}
+#journal-wrap .profile-outline:hover {
+  background: var(--profile-accent);
+  color: #fff;
+}
+
+/* Active filter tab follows the accent. */
+#journal-wrap .filter-tabs button.active {
+  color: var(--profile-accent);
+  border-bottom-color: var(--profile-accent);
+}
+
+#journal-wrap .reminder-banner {
+  border-color: var(--profile-border);
 }
 
 /* ---------- Customize modal ---------- */
@@ -2308,3 +2444,43 @@ input#modal-join-code {
   text-align: center;
   text-transform: uppercase;
 }
+
+/* ============================================================
+ * Profile accent surface: the whole diary profile page takes on
+ * the chosen accent color theme via --profile-* variables.
+ * ============================================================ */
+
+#screen-journal {
+  background: var(--canvas);
+}
+
+/* Accent tinted canvas behind the editorial gallery. */
+#journal-wrap {
+  background:
+    linear-gradient(180deg, var(--profile-tint), transparent 480px),
+    var(--canvas);
+}
+
+/* ============================================================
+ * Masonry gutters (VSCO gallery): 8px mobile / 14-16px desktop.
+ * ============================================================ */
+
+.timeline.feed-list { padding: 0 8px; column-gap: 8px; }
+@media (min-width: 768px) { .timeline.feed-list { padding: 0 16px; column-gap: 16px; } }
+@media (min-width: 1200px) { .timeline.feed-list { column-gap: 16px; } }
+
+.entry { margin: 0 0 8px; border-radius: 2px; }
+@media (min-width: 768px) { .entry { margin: 0 0 16px; } }
+
+/* ============================================================
+ * Mobile bottom nav: 44px+ touch targets.
+ * ============================================================ */
+
+.nav-item, .nav-fab { min-width: 48px; min-height: 48px; }
+.nav-item svg { width: 22px; height: 22px; }
+
+/* ============================================================
+ * Customize modal: finish chips wrap like font chips.
+ * ============================================================ */
+
+#diary-finish-chips { display: flex; gap: 8px; flex-wrap: wrap; }

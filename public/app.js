@@ -393,6 +393,15 @@ const FONT_CHOICES = [
 ];
 
 const ACCENT_CHOICES = ["", "#1D8A4E", "#DD2A7B", "#515BD4", "#E6A100", "#0D0D0D"];
+
+/** Profile surface finishes applied across the diary profile page. */
+const FINISH_CHOICES = [
+  { id: "clean", label: "Clean Matte" },
+  { id: "grainy", label: "Grainy" },
+  { id: "shiny", label: "Shiny" },
+  { id: "paper", label: "Editorial Paper" },
+  { id: "gradient", label: "Soft Gradient" },
+];
 const TEXT_COLOR_CHOICES = ["", "#6E6E6E", "#8134AF", "#DD2A7B", "#1D8A4E", "#0D63C6"];
 const TINT_CHOICES = ["", "#FDF6E3", "#FDE8F0", "#E8F4FD", "#F0F9F0", "#F5EEF8", "#101012"];
 const BG_CHOICES = [
@@ -1801,12 +1810,20 @@ const customize = {
 
 function openCustomize() {
   if (!state.journal) return;
-  const s = (state.journal.settings || {});
+  // Start from a full deep copy of the persisted settings so nothing
+  // previously saved (avatar/cover ids, finishes, sticker transforms…)
+  // is dropped when the working copy is PATCHed back on save.
+  const s = state.journal.settings || {};
   customize.settings = {
+    ...s,
     font: s.font || "",
     accent: s.accent || "",
     bg: s.bg || "",
+    finish: s.finish || "",
     stickers: Array.isArray(s.stickers) ? [...s.stickers] : [],
+    profileStickers: Array.isArray(s.profileStickers)
+      ? s.profileStickers.map((st) => ({ ...st }))
+      : [],
   };
   customize.avatarUrl = s.avatarAssetId ? `/api/assets/${s.avatarAssetId}` : null;
   customize.coverUrl = s.coverAssetId ? `/api/assets/${s.coverAssetId}` : null;
@@ -1816,7 +1833,30 @@ function openCustomize() {
 
 function closeCustomize() {
   $("#customize-modal").classList.add("hidden");
+  // Drop the working copy and restore the persisted look on the header.
   customize.settings = null;
+  renderJournalStickers();
+}
+
+/** Map accent hex -> CSS variables used across the diary profile page. */
+function accentVars(accent) {
+  return {
+    accent: accent || "",
+    surface: accent ? hexToRgba(accent, 0.06) : "",
+    tint: accent ? hexToRgba(accent, 0.14) : "",
+    border: accent ? hexToRgba(accent, 0.35) : "",
+  };
+}
+
+/** #RRGGBB + alpha (0-1) -> rgba() string. */
+function hexToRgba(hex, alpha) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return "";
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function renderCustomizeEditor() {
@@ -1825,9 +1865,10 @@ function renderCustomizeEditor() {
 
   // Preview
   const cover = $("#customize-preview-cover");
+  const vars = accentVars(s.accent);
   cover.style.background = customize.coverUrl
     ? `url("${customize.coverUrl}") center/cover`
-    : s.bg || "var(--surface)";
+    : s.bg || vars.tint || "var(--surface)";
 
   const avatar = $("#customize-preview-avatar");
   if (customize.avatarUrl) {
@@ -1836,7 +1877,7 @@ function renderCustomizeEditor() {
     avatar.textContent = initials;
   }
 
-  renderCustomizeStickers();
+  renderProfileStickerPreview();
 
   // Background swatches
   const bgWrap = $("#bg-picker");
@@ -1845,7 +1886,7 @@ function renderCustomizeEditor() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "bg-swatch" + (s.bg === b.value && !customize.coverUrl ? " active" : "");
-    btn.style.background = b.value || "var(--surface)";
+    btn.style.background = b.value || vars.tint || "var(--surface)";
     btn.title = b.label;
     btn.addEventListener("click", () => {
       s.bg = b.value;
@@ -1866,22 +1907,59 @@ function renderCustomizeEditor() {
     renderCustomizeEditor();
   });
 
-  // Sticker picker
-  renderStickerPicker($("#diary-sticker-picker"), s.stickers, (emoji) => {
-    s.stickers.push({ emoji, x: 50, y: 35 });
+  // Finish / texture chips
+  renderFinishChips($("#diary-finish-chips"), s.finish, (finish) => {
+    s.finish = finish;
     renderCustomizeEditor();
   });
+
+  // Profile sticker picker (placed on the profile header itself)
+  renderStickerPicker($("#diary-sticker-picker"), s.profileStickers, addProfileSticker);
+  // Mirror the working copy onto the live profile header for direct editing.
+  renderJournalStickers();
 }
 
-function renderCustomizeStickers() {
-  const wrap = $("#customize-preview-stickers");
+function renderFinishChips(wrap, selected, onPick) {
+  if (!wrap) return;
   wrap.innerHTML = "";
-  for (const st of customize.settings.stickers) {
+  for (const f of FINISH_CHOICES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "style-chip" + (f.id === selected ? " active" : "");
+    btn.textContent = f.label;
+    btn.addEventListener("click", () => onPick(f.id));
+    wrap.appendChild(btn);
+  }
+}
+
+function addProfileSticker(emoji) {
+  const stickers = customize.settings.profileStickers;
+  stickers.push({
+    id: "st" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    emoji,
+    x: 20 + Math.random() * 60,
+    y: 20 + Math.random() * 40,
+    scale: 1,
+    rotate: 0,
+  });
+  renderProfileStickerPreview();
+  renderJournalStickers();
+}
+
+/** Stickers live in the preview overlay and on the real profile header. */
+function renderProfileStickerPreview() {
+  const wrap = $("#customize-preview-stickers");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const stickers = customize.settings.profileStickers;
+  for (const st of stickers) {
     const el = document.createElement("span");
     el.className = "preview-sticker";
     el.textContent = st.emoji;
     el.style.left = st.x + "%";
     el.style.top = st.y + "%";
+    el.style.fontSize = 18 * (st.scale || 1) + "px";
+    el.style.rotate = (st.rotate || 0) + "deg";
     const x = document.createElement("button");
     x.type = "button";
     x.className = "sticker-x";
@@ -1889,14 +1967,16 @@ function renderCustomizeStickers() {
     x.title = "Remove sticker";
     x.addEventListener("click", (e) => {
       e.stopPropagation();
-      customize.settings.stickers = customize.settings.stickers.filter((s) => s !== st);
-      renderCustomizeStickers();
+      const i = stickers.indexOf(st);
+      if (i >= 0) stickers.splice(i, 1);
+      renderProfileStickerPreview();
     });
     el.appendChild(x);
     wrap.appendChild(el);
     makeDraggable(el, wrap, (x, y) => {
       st.x = x;
       st.y = y;
+      renderJournalStickers(); // keep the live profile header in sync
     });
   }
 }
@@ -1904,7 +1984,7 @@ function renderCustomizeStickers() {
 /** Drag-to-position helper (percent coords inside `container`). */
 function makeDraggable(el, container, onDrop) {
   el.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".sticker-x")) return;
+    if (e.target.closest(".sticker-x, .sticker-tools")) return;
     e.preventDefault();
     el.setPointerCapture(e.pointerId);
     const move = (ev) => {
@@ -1933,7 +2013,7 @@ async function handleDiaryAvatarPick(e) {
   if (!file || !file.type.startsWith("image/")) return;
   try {
     const blob = await compressImage(file, 500, 0.85);
-    const asset = await DB.uploadAsset(new File([blob], "avatar.jpg", { type: "image/jpeg" }));
+    const asset = await safeAwait(DB.uploadAsset(new File([blob], "avatar.jpg", { type: "image/jpeg" })));
     customize.settings.avatarAssetId = asset.id;
     customize.avatarUrl = asset.url;
     renderCustomizeEditor();
@@ -1949,7 +2029,7 @@ async function handleDiaryCoverPick(e) {
   if (!file || !file.type.startsWith("image/")) return;
   try {
     const blob = await compressImage(file, 1600, 0.85);
-    const asset = await DB.uploadAsset(new File([blob], "cover.jpg", { type: "image/jpeg" }));
+    const asset = await safeAwait(DB.uploadAsset(new File([blob], "cover.jpg", { type: "image/jpeg" })));
     customize.settings.coverAssetId = asset.id;
     customize.coverUrl = asset.url;
     renderCustomizeEditor();
@@ -1957,6 +2037,12 @@ async function handleDiaryCoverPick(e) {
   } catch (err) {
     toast("⚠️ " + (err.message || "Couldn't upload that cover."));
   }
+}
+
+function removeAvatar() {
+  delete customize.settings.avatarAssetId;
+  customize.avatarUrl = null;
+  renderCustomizeEditor();
 }
 
 function removeCover() {
@@ -1970,7 +2056,12 @@ async function handleSaveCustomize() {
   btn.disabled = true;
   btn.textContent = "Saving…";
   try {
-    await safeAwait(DB.patchJournal(state.room, customize.settings));
+    const saved = await safeAwait(DB.patchJournal(state.room, customize.settings));
+    // Trust the server's returned journal object; refresh the full state
+    // right after so a reload renders identical output.
+    if (saved && saved.settings) {
+      state.journal = { ...state.journal, settings: saved.settings };
+    }
     state.journal = await DB.getJournal(state.room);
     state.feed = null; // diary avatars may have changed
     renderJournal();
@@ -2070,49 +2161,110 @@ function renderJournal() {
     emblem.textContent = initialsOf(j.name);
   }
 
-  // Cover / background.
-  const header = $("#journal-header");
-  let coverEl = header.querySelector(".journal-cover");
-  if (!coverEl) {
-    coverEl = document.createElement("div");
-    coverEl.className = "journal-cover";
-    coverEl.id = "journal-cover";
-    header.prepend(coverEl);
-  }
+  // Cover / background banner.
+  const coverEl = $("#journal-cover");
+  coverEl.style.backgroundImage = s.coverAssetId
+    ? `url("/api/assets/${s.coverAssetId}")`
+    : "";
   coverEl.style.background = s.coverAssetId
     ? `url("/api/assets/${s.coverAssetId}") center/cover`
     : s.bg || "transparent";
-  coverEl.style.display = s.coverAssetId || s.bg ? "block" : "none";
+  coverEl.style.opacity = s.coverAssetId || s.bg ? "1" : "0";
 
-  // Stickers on the profile header.
-  let stickerLayer = header.querySelector(".journal-stickers");
-  if (!stickerLayer) {
-    stickerLayer = document.createElement("div");
-    stickerLayer.className = "journal-stickers";
-    header.prepend(stickerLayer);
-  }
-  stickerLayer.innerHTML = "";
-  for (const st of Array.isArray(s.stickers) ? s.stickers : []) {
-    const el = document.createElement("span");
-    el.className = "journal-sticker";
-    el.textContent = st.emoji;
-    el.style.left = (st.x || 50) + "%";
-    el.style.top = (st.y || 50) + "%";
-    stickerLayer.appendChild(el);
-  }
+  // Accent color theme: CSS variables drive the whole profile page
+  // (canvas tint, borders, buttons, active tabs).
+  const wrap = $("#journal-wrap");
+  const vars = accentVars(s.accent);
+  wrap.style.setProperty("--profile-accent", s.accent || "#0D0D0D");
+  wrap.style.setProperty("--profile-surface", vars.surface || "transparent");
+  wrap.style.setProperty("--profile-tint", vars.tint || "transparent");
+  wrap.style.setProperty("--profile-border", vars.border || "var(--hairline)");
 
-  // Accent color: tints the header action buttons' border via CSS var.
-  header.style.setProperty("--accent", s.accent || "");
+  // Surface finish / texture (grain, gloss, paper, gradient).
+  wrap.dataset.finish = FINISH_CHOICES.some((f) => f.id === s.finish) ? s.finish : "clean";
+
+  // Profile stickers.
+  renderJournalStickers();
 
   const count = j.entries.length;
+  const memberCount = j.members.length;
   $("#journal-meta").textContent =
     `${j.type === "private" ? "PRIVATE JOURNAL" : "SHARED JOURNAL"} · CODE: ${j.code} · ` +
+    `${memberCount === 1 ? "1 MEMBER" : `${memberCount} MEMBERS`} · ` +
     `${count === 1 ? "1 ENTRY" : `${count} ENTRIES`}`;
 
   $("#members-line").textContent =
     j.members.length > 1 ? `Kept by ${j.members.join(", ")}` : "Just you so far — invite your friends";
   $("#entry-date").value = todayStr();
   renderTimeline();
+}
+
+/**
+ * Render the profile stickers onto the journal header. Locked (pointer-
+ * events: none) for visitors; while the Customize editor is open they
+ * become draggable/resizable/removable directly on the header.
+ */
+function renderJournalStickers() {
+  const layer = $("#journal-stickers");
+  const header = $("#journal-header");
+  if (!layer || !header) return;
+  layer.innerHTML = "";
+  const s = (state.journal && state.journal.settings) || {};
+  const editing = !!(customize.settings && customize.settings.profileStickers);
+  const stickers = editing
+    ? customize.settings.profileStickers
+    : Array.isArray(s.profileStickers) ? s.profileStickers : [];
+
+  layer.classList.toggle("editing", editing);
+  for (const st of stickers) {
+    const el = document.createElement("span");
+    el.className = "journal-sticker";
+    el.textContent = st.emoji;
+    el.style.left = (st.x || 50) + "%";
+    el.style.top = (st.y || 50) + "%";
+    el.style.fontSize = 28 * (st.scale || 1) + "px";
+    if (st.rotate) el.style.rotate = st.rotate + "deg";
+
+    if (editing) {
+      const tools = document.createElement("span");
+      tools.className = "sticker-tools";
+      for (const [label, title, fn] of [
+        ["−", "Smaller", () => { st.scale = Math.max(0.4, (st.scale || 1) - 0.15); }],
+        ["+", "Bigger", () => { st.scale = Math.min(3, (st.scale || 1) + 0.15); }],
+        ["↻", "Rotate", () => { st.rotate = ((st.rotate || 0) + 15) % 360; }],
+      ]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = label;
+        b.title = title;
+        b.setAttribute("aria-label", `${title} sticker`);
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          fn();
+          renderJournalStickers();
+        });
+        tools.appendChild(b);
+      }
+      const x = document.createElement("button");
+      x.type = "button";
+      x.textContent = "✕";
+      x.title = "Remove sticker";
+      x.setAttribute("aria-label", "Remove sticker");
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const i = stickers.indexOf(st);
+        if (i >= 0) stickers.splice(i, 1);
+        renderJournalStickers();
+      });
+      tools.appendChild(x);
+      el.appendChild(tools);
+      makeDraggable(el, header, (x2, y2) => {
+        st.x = x2;
+        st.y = y2;
+      });
+    }
+    layer.appendChild(el);
+  }
 }
 
 function isDue(entry) {
@@ -2819,6 +2971,7 @@ function wireEvents() {
   });
   $("#diary-avatar-input").addEventListener("change", handleDiaryAvatarPick);
   $("#diary-cover-input").addEventListener("change", handleDiaryCoverPick);
+  $("#btn-remove-avatar").addEventListener("click", removeAvatar);
   $("#btn-remove-cover").addEventListener("click", removeCover);
   $("#btn-save-customize").addEventListener("click", handleSaveCustomize);
 
