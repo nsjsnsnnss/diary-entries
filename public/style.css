@@ -596,25 +596,25 @@ input#join-code {
   margin: 0 16px 20px;
 }
 
-/* ---------- Editorial gallery grid (VSCO 3-column) ----------
- * Centered CSS grid: 3 columns >= 900px, 2 below. Every tile is a
- * fixed 4/5 editorial frame — 0px corners, no chrome. */
+/* ---------- Editorial gallery (VSCO natural-ratio masonry) ----------
+ * CSS multi-column masonry: every photo/video keeps its exact original
+ * aspect ratio — portrait stays tall, landscape stays wide, zero crops.
+ * 4 columns >= 1100px / 3 on 768-1099px / 2 below 768px. */
 .timeline {
   list-style: none;
-  max-width: 1080px;
+  max-width: 1280px;
+  width: 100%;
   margin: 32px auto 64px;
-  padding: 0 16px;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
+  padding: 0 24px;
+  column-count: 2;
+  column-gap: 10px;
 }
 
-@media (min-width: 900px) {
-  .timeline {
-    grid-template-columns: repeat(3, 1fr);
-    gap: 16px;
-    padding: 0 32px;
-  }
+@media (min-width: 768px) {
+  .timeline { column-count: 3; column-gap: 20px; }
+}
+@media (min-width: 1100px) {
+  .timeline { column-count: 4; }
 }
 
 .entry {
@@ -623,9 +623,15 @@ input#join-code {
   border-radius: 0;
   border: none;
   box-shadow: none;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  display: block;
+  width: 100%;
+  margin: 0 0 10px;
   animation: fade-in-up 0.3s ease;
-  display: flex;
-  flex-direction: column;
+}
+@media (min-width: 768px) {
+  .entry { margin-bottom: 20px; }
 }
 
 @keyframes fade-in-up {
@@ -633,8 +639,8 @@ input#join-code {
   to { opacity: 1; transform: none; }
 }
 
-/* Media tile */
-.entry.entry-media { background: var(--surface); }
+/* Media tile: transparent, no chrome, natural height. */
+.entry.entry-media { background: transparent; }
 
 .entry-media .tile-media {
   position: relative;
@@ -642,15 +648,16 @@ input#join-code {
   border-radius: 0;
   overflow: hidden;
   background: var(--surface);
-  aspect-ratio: 4 / 5;
 }
 
+/* Natural proportions: no forced aspect-ratio/height anywhere. */
 .tile-media img,
 .tile-media video {
   display: block;
   width: 100%;
-  height: 100%;
-  object-fit: cover; /* edge-to-edge editorial crop */
+  height: auto;
+  object-fit: contain;
+  border-radius: 0;
 }
 
 .tile-media .media-count {
@@ -728,16 +735,19 @@ input#join-code {
   -webkit-box-orient: vertical;
 }
 
-/* Text-only entries: quiet 4/5 editorial quote tiles. */
+/* Text-only entries: quiet quote tiles that flow with the masonry. */
 .entry.entry-text {
-  background: var(--surface);
+  background: #F7F7F7;
   border: none;
   border-radius: 0;
-  aspect-ratio: 4 / 5;
-  padding: 24px 20px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  box-shadow: none;
+  padding: 28px 22px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  margin: 0 0 10px;
+}
+@media (min-width: 768px) {
+  .entry.entry-text { margin-bottom: 20px; }
 }
 
 .entry-text .tile-quote {
@@ -748,11 +758,6 @@ input#join-code {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: break-word;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 8;
-  -webkit-box-orient: vertical;
-  align-self: center;
 }
 
 .entry-text .tile-meta {
@@ -1101,10 +1106,11 @@ input#join-code {
 /* Onboarding (inside Home when there are no diaries) stays narrow on desktop */
 .home-onboarding { max-width: 640px; }
 
-/* Small phones: tighten gutters, keep 2 columns, no overflow */
+/* Small phones: tighten gutters, keep 2 masonry columns, no overflow */
 @media (max-width: 420px) {
   .journal-header-inner { padding: 40px 14px 24px; }
   .journal-banner { height: 150px; }
+  .timeline { padding: 0 16px; }
   .hero h1 { font-size: 1.55rem; }
   #journal-name { font-size: 1.5rem; }
   .field-row { grid-template-columns: 1fr; }
@@ -2311,9 +2317,9 @@ img[data-filter="sepia"], video[data-filter="sepia"] { filter: sepia(0.8); }
   .lightbox-stage { max-width: 74vw; }
 }
 
-/* Timeline (journal screen) uses the centered VSCO 3-column grid
- * defined in the editorial gallery section above. */
-.timeline.feed-list { display: grid; }
+/* Timeline (journal screen) uses the natural-ratio multi-column masonry
+ * defined in the editorial gallery section above (2/3/4 columns). */
+.timeline.feed-list { display: block; }
 
 /* ---------- Filter popover (action-panel FILTER button) ---------- */
 
@@ -2495,15 +2501,15 @@ input#modal-join-code {
 }
 
 /* ============================================================
- * Gallery grid gaps (VSCO gallery): 8px mobile / 16px desktop.
- * The grid itself (columns + margins) is defined earlier; these
- * only confirm the gutter rhythm for the tile grid.
+ * Masonry gutters (VSCO gallery): 10px mobile / 20px desktop.
+ * Column count, gaps and tile margins live in the editorial gallery
+ * section above; these confirm the vertical tile rhythm.
  * ============================================================ */
 
-.timeline.feed-list { gap: 8px; }
-@media (min-width: 900px) { .timeline.feed-list { gap: 16px; } }
+.timeline.feed-list { column-gap: 10px; }
+@media (min-width: 768px) { .timeline.feed-list { column-gap: 20px; } }
 
-.entry { margin: 0; }
+.entry { break-inside: avoid; page-break-inside: avoid; }
 
 /* ============================================================
  * Mobile bottom nav: 44px+ touch targets.
