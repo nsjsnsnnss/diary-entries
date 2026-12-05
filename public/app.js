@@ -2162,14 +2162,16 @@ function renderJournal() {
   }
 
   // Cover / background banner.
+  // Cover photo: full-bleed banner only when the diary has one — with no
+  // cover the banner collapses and the header sits on open canvas.
+  const banner = $("#journal-banner");
   const coverEl = $("#journal-cover");
-  coverEl.style.backgroundImage = s.coverAssetId
-    ? `url("/api/assets/${s.coverAssetId}")`
-    : "";
-  coverEl.style.background = s.coverAssetId
+  const hasCover = !!s.coverAssetId;
+  banner.style.display = hasCover || !!s.bg ? "block" : "none";
+  coverEl.style.background = hasCover
     ? `url("/api/assets/${s.coverAssetId}") center/cover`
     : s.bg || "transparent";
-  coverEl.style.opacity = s.coverAssetId || s.bg ? "1" : "0";
+  coverEl.style.opacity = hasCover || s.bg ? "1" : "0";
 
   // Accent color theme: CSS variables drive the whole profile page
   // (canvas tint, borders, buttons, active tabs).
@@ -2189,12 +2191,10 @@ function renderJournal() {
   const count = j.entries.length;
   const memberCount = j.members.length;
   $("#journal-meta").textContent =
-    `${j.type === "private" ? "PRIVATE JOURNAL" : "SHARED JOURNAL"} · CODE: ${j.code} · ` +
-    `${memberCount === 1 ? "1 MEMBER" : `${memberCount} MEMBERS`} · ` +
-    `${count === 1 ? "1 ENTRY" : `${count} ENTRIES`}`;
-
+    `${j.type === "private" ? "PRIVATE JOURNAL" : "SHARED JOURNAL"} · CODE: ${j.code}`;
   $("#members-line").textContent =
-    j.members.length > 1 ? `Kept by ${j.members.join(", ")}` : "Just you so far — invite your friends";
+    `${count === 1 ? "1 entry" : `${count} entries`} · ` +
+    `${memberCount === 1 ? "1 member" : `${memberCount} members`}`;
   $("#entry-date").value = todayStr();
   renderTimeline();
 }
@@ -2738,19 +2738,19 @@ function buildGalleryTile(entry, code) {
       li.innerHTML = `
         <div class="tile-media">
           <video src="${first.url}" preload="metadata" muted playsinline${filterAttr}></video>
-          ${items.length > 1 ? `<span class="media-count">${items.length} PHOTOS</span>` : ""}
+          ${items.length > 1 ? `<span class="media-count">1/${items.length}</span>` : ""}
           <span class="media-play">${ICONS.play}</span>
           ${stickerHtml}
-        </div>
-        ${tileOverlayHtml(entry)}`;
+          ${tileOverlayHtml(entry)}
+        </div>`;
     } else {
       li.innerHTML = `
         <div class="tile-media">
           <img src="${first.url}" alt="Memory by ${escapeHtml(entry.author)}" loading="lazy"${filterAttr}>
-          ${items.length > 1 ? `<span class="media-count">${items.length} PHOTOS</span>` : ""}
+          ${items.length > 1 ? `<span class="media-count">1/${items.length}</span>` : ""}
           ${stickerHtml}
-        </div>
-        ${tileOverlayHtml(entry)}`;
+          ${tileOverlayHtml(entry)}
+        </div>`;
     }
   } else {
     const captionFont = s.font || "";
