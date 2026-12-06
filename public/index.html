@@ -60,18 +60,18 @@
     </button>
     <button class="nav-item js-switch" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>
-      <span>Journals</span>
+      <span>My Journals</span>
     </button>
     <button class="nav-fab js-new-entry" type="button" aria-label="New Entry">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M12 5v14M5 12h14"/></svg>
     </button>
+    <button class="nav-item js-join" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+      <span>Join</span>
+    </button>
     <button class="nav-item js-throwback" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
       <span>Throwback</span>
-    </button>
-    <button class="nav-item js-new-journal" type="button">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 5h16v14H4z"/><path d="M12 9v6M9 12h6"/></svg>
-      <span>New Journal</span>
     </button>
   </nav>
 
@@ -180,12 +180,9 @@
           <div class="filter-tabs" id="filter-tabs" role="tablist">
             <button type="button" data-filter="all" class="active">All Entries</button>
             <button type="button" data-filter="media">Media</button>
-            <button type="button" data-filter="reminders">Reminders</button>
           </div>
         </div>
       </header>
-
-      <div id="reminder-banner" class="reminder-banner hidden" role="status"></div>
 
       <ul id="timeline" class="timeline feed-list"></ul>
       <p id="empty-state" class="empty hidden">Nothing here yet.<br>Post the first memory — future-you will be grateful.</p>
@@ -381,6 +378,18 @@
       <div id="throwback-body"></div>
       <div class="modal-actions">
         <button id="btn-another" class="btn btn-primary" type="button">Another one</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ Reminder modal (throwback-style, once per day) ============ -->
+  <div id="reminder-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="reminder-modal-title">
+    <div class="modal-card throwback-card">
+      <button class="modal-close" id="btn-close-reminder" type="button" aria-label="Close">✕</button>
+      <p class="modal-kicker" id="reminder-modal-title">MEMORY REMINDER · TODAY</p>
+      <div id="reminder-body"></div>
+      <div class="modal-actions">
+        <button id="btn-next-reminder" class="btn btn-primary hidden" type="button">Next Reminder</button>
       </div>
     </div>
   </div>

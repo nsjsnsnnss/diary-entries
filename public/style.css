@@ -441,9 +441,10 @@ input#join-code {
 }
 
 .bottom-nav {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
   align-items: center;
-  justify-content: space-around;
+  justify-items: center;
   position: fixed;
   bottom: 0; left: 0; right: 0;
   height: 64px;
@@ -457,6 +458,7 @@ input#join-code {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 3px;
   background: transparent;
   border: none;
@@ -467,9 +469,11 @@ input#join-code {
   letter-spacing: 0.1em;
   text-transform: uppercase;
   cursor: pointer;
-  padding: 6px 10px;
-  min-width: 56px;
-  min-height: 52px;
+  padding: 6px 0;
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  text-align: center;
 }
 .nav-item svg { width: 20px; height: 20px; }
 .nav-item:active { color: var(--ink); }
@@ -582,18 +586,6 @@ input#join-code {
 .filter-tabs button.active {
   color: var(--ink);
   border-bottom-color: var(--ink-solid);
-}
-
-/* ---------- Reminder banner ---------- */
-
-.reminder-banner {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 2px;
-  padding: 12px 16px;
-  font-size: 0.85rem;
-  color: var(--ink);
-  margin: 0 16px 20px;
 }
 
 /* ---------- Editorial gallery (VSCO natural-ratio masonry) ----------
@@ -1095,12 +1087,6 @@ input#join-code {
   .journal-wrap { padding-left: 200px; }
 
   .screen-home { padding-left: 200px; }
-
-  .reminder-banner { margin: 0 24px 24px; }
-}
-
-@media (min-width: 1200px) {
-  .reminder-banner { margin: 0 32px 24px; }
 }
 
 /* Onboarding (inside Home when there are no diaries) stays narrow on desktop */
@@ -1352,10 +1338,14 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
 .carousel {
   position: relative;
   overflow: hidden;
+  /* Height is set by syncCarouselHeight() to the active slide's height
+   * so shorter/landscape photos never show blank bars above or below. */
+  transition: height 0.25s ease;
 }
 
 .carousel-track {
   display: flex;
+  align-items: flex-start;
   transition: transform 0.35s ease;
   will-change: transform;
 }
@@ -1372,7 +1362,7 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
   display: block;
   width: 100%;
   height: auto;
-  max-height: 620px;
+  max-height: 75vh;
   object-fit: contain;
 }
 
@@ -2008,10 +1998,6 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
 #journal-wrap .filter-tabs button.active {
   color: var(--profile-accent);
   border-bottom-color: var(--profile-accent);
-}
-
-#journal-wrap .reminder-banner {
-  border-color: var(--profile-border);
 }
 
 /* Filter-tab underline follows the accent; divider stays a soft hairline. */

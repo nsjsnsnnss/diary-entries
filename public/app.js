@@ -504,7 +504,7 @@ const state = {
   journal: null,   // cached journal object (entries included)
   feed: null,      // cached { diaries, entries } for the Home feed
   profile: DB.loadProfile(),
-  filter: "all",   // timeline filter tab: all | media | reminders
+  filter: "all",   // timeline filter tab: all | media
   commentsFor: null, // { code, entryId } for the open comments modal
   theme: document.documentElement.dataset.theme || "light",
 };
@@ -877,6 +877,8 @@ async function enterRoom(code, name, { fresh = false } = {}) {
   renderJournal();
   showScreen("journal");
   closeSwitcher();
+  // Automatic once-a-day reminder popup for this journal's entries.
+  maybeShowReminderPopup();
   if (fresh) toast("Journal created 🎉 Copy the link & share it!");
 }
 
@@ -1778,6 +1780,7 @@ async function openThrowback() {
   const throwCode = entry.diaryCode || state.room;
   renderThrowback(entry);
   $("#modal").classList.remove("hidden");
+  requestAnimationFrame(() => syncCarouselHeight($("#throwback-body .carousel")));
 
   // Auto-start the song within the click gesture (autoplay-safe).
   const src = musicSource(entry);
@@ -1798,6 +1801,107 @@ async function openThrowback() {
 function closeThrowback() {
   AudioManager.stop();
   $("#modal").classList.add("hidden");
+}
+
+/* ---- automatic daily reminder popup (throwback-style) ---- */
+
+const REMINDER_SEEN_PREFIX = "reminder_seen_";
+
+/** Entry ids already shown as reminder popups today (per-date localStorage). */
+function reminderSeenToday() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(REMINDER_SEEN_PREFIX + todayStr()));
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function markReminderSeen(entryId) {
+  try {
+    const key = REMINDER_SEEN_PREFIX + todayStr();
+    const seen = reminderSeenToday();
+    if (!seen.includes(entryId)) {
+      seen.push(entryId);
+      localStorage.setItem(key, JSON.stringify(seen));
+    }
+    // Drop stale keys from previous days so storage stays small.
+    const stale = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(REMINDER_SEEN_PREFIX) && k !== key) stale.push(k);
+    }
+    for (const k of stale) localStorage.removeItem(k);
+  } catch {
+    /* private mode: popups would just re-show; not fatal */
+  }
+}
+
+/**
+ * Check the entries currently in view for reminders due TODAY (exact
+ * YYYY-MM-DD match) and pop up a throwback-style Reminder modal for the
+ * first unseen one. Each shown reminder is marked seen immediately, so a
+ * refresh or screen switch won't pop the same one again that day.
+ * Safe to call after any Home/journal render.
+ */
+function maybeShowReminderPopup() {
+  const entries = state.feed
+    ? state.feed.entries
+    : state.journal ? state.journal.entries : [];
+  const today = todayStr();
+  const seen = reminderSeenToday();
+  const due = entries.filter((e) => e.reminder === today && !seen.includes(e.id));
+  if (!due.length) return;
+
+  const entry = due[0];
+  const code = entry.diaryCode || state.room;
+  markReminderSeen(entry.id);
+
+  const body = $("#reminder-body");
+  body.innerHTML = "";
+  const card = buildPostCard(entry, {
+    code,
+    diary: entry.diaryCode ? entry : null,
+    inModal: true,
+  });
+  card.style.border = "none";
+  body.appendChild(card);
+
+  // Modal was hidden while the card was built — re-measure once visible.
+  requestAnimationFrame(() => syncCarouselHeight(card.querySelector(".carousel")));
+
+  const nextBtn = $("#btn-next-reminder");
+  // Queue of other due-today entries not yet shown this session.
+  let queue = due.slice(1);
+  const showNext = () => {
+    const nxt = queue.find((e) => !reminderSeenToday().includes(e.id));
+    if (!nxt) {
+      closeReminderModal();
+      return;
+    }
+    markReminderSeen(nxt.id);
+    const ncard = buildPostCard(nxt, {
+      code: nxt.diaryCode || state.room,
+      diary: nxt.diaryCode ? nxt : null,
+      inModal: true,
+    });
+    ncard.style.border = "none";
+    body.innerHTML = "";
+    body.appendChild(ncard);
+    nextBtn.classList.toggle(
+      "hidden",
+      !queue.some((e) => e.id !== nxt.id && !reminderSeenToday().includes(e.id))
+    );
+  };
+  nextBtn.classList.toggle("hidden", queue.length === 0);
+  nextBtn.onclick = showNext;
+
+  $("#reminder-modal").classList.remove("hidden");
+}
+
+function closeReminderModal() {
+  $("#reminder-modal").classList.add("hidden");
+  $("#reminder-body").innerHTML = "";
 }
 
 /* ---- customize diary ---- */
@@ -2117,6 +2221,8 @@ async function renderHome() {
   for (const entry of feed.entries) {
     wrap.appendChild(buildPostCard(entry, { code: entry.diaryCode, diary: entry }));
   }
+  // Automatic once-a-day reminder popup across all my journals.
+  maybeShowReminderPopup();
 }
 
 /** Instagram-style stories bar: circular gradient-ring avatars. */
@@ -2436,6 +2542,39 @@ function carouselHtml(entry, items) {
     </div>`;
 }
 
+/**
+ * Dynamic carousel height: the track is a horizontal flex row, so slides
+ * would stretch to the tallest sibling. The track uses align-items:flex-start
+ * and the viewport height is set to the ACTIVE slide's rendered height, so
+ * shorter/landscape photos never show blank bars above or below.
+ */
+function syncCarouselHeight(carousel) {
+  if (!carousel) return;
+  const viewport = carousel.classList.contains("carousel") ? carousel : carousel.querySelector(".carousel");
+  const track = viewport && viewport.querySelector(".carousel-track");
+  if (!viewport || !track) return;
+  const count = Number(viewport.dataset.count) || 1;
+  const idx = ((Number(viewport.dataset.index) % count) + count) % count;
+  const slide = track.children[idx];
+  if (!slide) return;
+  const h = slide.offsetHeight;
+  if (h > 0) viewport.style.height = h + "px";
+}
+
+/** Attach load/resize listeners so a carousel's height tracks its media. */
+function wireCarouselHeight(carousel) {
+  if (!carousel) return;
+  const track = carousel.querySelector(".carousel-track");
+  if (!track) return;
+  const sync = () => syncCarouselHeight(carousel);
+  track.querySelectorAll("img, video").forEach((el) => {
+    el.addEventListener("load", sync);
+    el.addEventListener("loadedmetadata", sync);
+    if (el.complete && el.naturalHeight > 0) sync();
+  });
+  syncCarouselHeight(carousel);
+}
+
 /** Advance a carousel to `index` (wrapping) and update its UI. */
 function carouselGo(carousel, index) {
   const count = Number(carousel.dataset.count);
@@ -2448,6 +2587,8 @@ function carouselGo(carousel, index) {
   carousel.querySelectorAll(".carousel-dot").forEach((d) => {
     d.classList.toggle("active", Number(d.dataset.dot) === clamped);
   });
+  // Track height follows the newly active slide (smooth via CSS transition).
+  syncCarouselHeight(carousel);
 }
 
 /**
@@ -2483,6 +2624,7 @@ function wirePostCard(el, entry, code) {
   // Carousel navigation.
   const carousel = el.querySelector(".carousel");
   if (carousel) {
+    wireCarouselHeight(carousel);
     const prev = carousel.querySelector(".carousel-btn.prev");
     const next = carousel.querySelector(".carousel-btn.next");
     if (prev) prev.addEventListener("click", () => carouselGo(carousel, Number(carousel.dataset.index) - 1));
@@ -2680,7 +2822,6 @@ function setFilter(filter) {
 
 function entriesPassFilter(entry) {
   if (state.filter === "media") return visualMedia(entry).length > 0;
-  if (state.filter === "reminders") return !!entry.reminder;
   return true; // "all"
 }
 
@@ -2690,18 +2831,6 @@ function renderTimeline() {
   const entries = [...j.entries]
     .sort((a, b) => (b.date || "").localeCompare(a.date || ""))
     .filter(entriesPassFilter);
-
-  const dueEntries = entries.filter(isDue);
-  const banner = $("#reminder-banner");
-  if (dueEntries.length) {
-    banner.textContent =
-      dueEntries.length === 1
-        ? `Time to revisit a memory — “${prettyDate(dueEntries[0].date)}” by ${dueEntries[0].author} is due today.`
-        : `${dueEntries.length} memories are due for a revisit today.`;
-    banner.classList.remove("hidden");
-  } else {
-    banner.classList.add("hidden");
-  }
 
   const list = $("#timeline");
   list.innerHTML = "";
@@ -2790,6 +2919,7 @@ function openPostDetail(entry, code) {
   detailCode = code || state.room;
   renderPostDetail(entry, detailCode);
   $("#detail-modal").classList.remove("hidden");
+  requestAnimationFrame(() => syncCarouselHeight($("#detail-body .carousel")));
 }
 
 function renderPostDetail(entry, code) {
@@ -2835,6 +2965,7 @@ function openLightbox(entry, code) {
   const stage = $("#lightbox-stage");
   stage.innerHTML = carouselHtml(entry, items);
   const carousel = stage.querySelector(".carousel");
+  wireCarouselHeight(carousel);
   const prev = carousel.querySelector(".carousel-btn.prev");
   const next = carousel.querySelector(".carousel-btn.next");
   if (prev) prev.addEventListener("click", () => carouselGo(carousel, Number(carousel.dataset.index) - 1));
@@ -2890,6 +3021,7 @@ function openLightbox(entry, code) {
   });
 
   $("#lightbox").classList.remove("hidden");
+  requestAnimationFrame(() => syncCarouselHeight(carousel));
 }
 
 function closeLightbox() {
@@ -2976,6 +3108,10 @@ function wireEvents() {
   $("#btn-save-customize").addEventListener("click", handleSaveCustomize);
 
   $("#btn-close-modal").addEventListener("click", closeThrowback);
+  $("#btn-close-reminder").addEventListener("click", closeReminderModal);
+  $("#reminder-modal").addEventListener("click", (e) => {
+    if (e.target.id === "reminder-modal") closeReminderModal();
+  });
   $("#btn-another").addEventListener("click", openThrowback);
   $("#modal").addEventListener("click", (e) => {
     if (e.target.id === "modal") closeThrowback();
@@ -2997,6 +3133,7 @@ function wireEvents() {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeThrowback();
+      closeReminderModal();
       closeSwitcher();
       closeLightbox();
       closeDetail();
@@ -3008,6 +3145,11 @@ function wireEvents() {
       const picker = document.getElementById("entry-target-modal");
       if (picker) picker.remove();
     }
+  });
+
+  // Window resizes change rendered image sizes — re-measure every carousel.
+  window.addEventListener("resize", () => {
+    document.querySelectorAll(".carousel").forEach(syncCarouselHeight);
   });
 }
 
