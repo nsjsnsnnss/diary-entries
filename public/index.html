@@ -29,8 +29,8 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><rect x="4" y="4" width="16" height="16"/><path d="M9 15V9h4a2 2 0 0 1 0 4H9"/></svg>
       <span class="rail-label">Home</span>
     </button>
-    <div class="rail-spacer" aria-hidden="true"></div>
-    <button class="rail-btn js-new-entry" type="button" aria-label="+ New Entry">
+    <div class="rail-nav">
+      <button class="rail-btn js-new-entry" type="button" aria-label="+ New Entry">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M12 5v14M5 12h14"/></svg>
       <span class="rail-label">+ New Entry</span>
     </button>
@@ -50,6 +50,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
       <span class="rail-label">Throwback</span>
     </button>
+    </div>
   </nav>
 
   <!-- Mobile bottom navigation (shared) -->
@@ -168,6 +169,7 @@
         <div class="journal-header-inner">
           <div class="emblem" id="journal-emblem" aria-hidden="true">S</div>
           <h2 id="journal-name"></h2>
+          <p class="journal-bio" id="journal-bio"></p>
           <p class="journal-meta" id="journal-meta"></p>
           <p class="journal-meta members-line" id="members-line"></p>
           <span id="journal-type" class="visually-hidden"></span>
@@ -326,47 +328,79 @@
       </div>
 
       <div class="customize-grid">
-        <div class="field">
-          <span>Profile picture</span>
-          <input type="file" id="diary-avatar-input" accept="image/*" class="visually-hidden">
-          <label for="diary-avatar-input" class="photo-label">Upload picture</label>
-          <button type="button" class="btn btn-outline btn-small" id="btn-remove-avatar">Remove picture</button>
+        <!-- Column 1: identity & layout -->
+        <div class="customize-col">
+          <div class="customize-section">
+            <div class="field">
+              <span>Profile picture</span>
+              <input type="file" id="diary-avatar-input" accept="image/*" class="visually-hidden">
+              <label for="diary-avatar-input" class="photo-label">Upload picture</label>
+              <button type="button" class="btn btn-outline btn-small" id="btn-remove-avatar">Remove picture</button>
+            </div>
+            <div class="field">
+              <span>Cover banner</span>
+              <input type="file" id="diary-cover-input" accept="image/*" class="visually-hidden">
+              <label for="diary-cover-input" class="photo-label">Upload cover</label>
+              <button type="button" class="btn btn-outline btn-small" id="btn-remove-cover">Remove cover</button>
+            </div>
+          </div>
+          <div class="customize-section">
+            <div class="field">
+              <span>Diary bio / tagline</span>
+              <input type="text" id="diary-bio-input" maxlength="140" placeholder="A short line under your diary title…">
+            </div>
+            <div class="field">
+              <span>Header alignment</span>
+              <div class="style-chips" id="diary-align-chips"></div>
+            </div>
+          </div>
+          <div class="customize-section">
+            <div class="field">
+              <span>Avatar frame style</span>
+              <div class="style-chips" id="diary-avatar-shape-chips"></div>
+            </div>
+            <div class="field">
+              <span>Gallery tile style</span>
+              <div class="style-chips" id="diary-tile-chips"></div>
+            </div>
+          </div>
         </div>
-        <div class="field">
-          <span>Cover image</span>
-          <input type="file" id="diary-cover-input" accept="image/*" class="visually-hidden">
-          <label for="diary-cover-input" class="photo-label">Upload cover</label>
-          <button type="button" class="btn btn-outline btn-small" id="btn-remove-cover">Remove cover</button>
+        <!-- Column 2: color, texture & type -->
+        <div class="customize-col">
+          <div class="customize-section">
+            <div class="field">
+              <span>Accent color</span>
+              <div class="color-dots" id="diary-accent-colors"></div>
+            </div>
+            <div class="field">
+              <span>Background <small>(used when there's no cover)</small></span>
+              <div class="bg-picker" id="bg-picker"></div>
+            </div>
+          </div>
+          <div class="customize-section">
+            <div class="field">
+              <span>Background pattern / surface finish</span>
+              <div class="style-chips" id="diary-finish-chips"></div>
+            </div>
+            <div class="field">
+              <span>Diary font</span>
+              <div class="style-chips" id="diary-font-chips"></div>
+            </div>
+          </div>
+          <div class="customize-section">
+            <div class="field">
+              <span>Profile stickers</span>
+              <div class="sticker-picker" id="diary-sticker-picker"></div>
+              <p class="photo-hint">CLICK A STICKER TO PLACE IT ON THE PROFILE HEADER · DRAG TO MOVE · USE − / + TO RESIZE AND ROTATE</p>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div class="field">
-        <span>Background <small>(used when there's no cover)</small></span>
-        <div class="bg-picker" id="bg-picker"></div>
+      <div class="customize-footer">
+        <button class="btn btn-outline" type="button" id="btn-cancel-customize">Cancel</button>
+        <button class="btn btn-primary" type="button" id="btn-save-customize">Save Changes</button>
       </div>
-
-      <div class="field">
-        <span>Diary font</span>
-        <div class="style-chips" id="diary-font-chips"></div>
-      </div>
-
-      <div class="field">
-        <span>Accent color</span>
-        <div class="color-dots" id="diary-accent-colors"></div>
-      </div>
-
-      <div class="field">
-        <span>Finish / texture</span>
-        <div class="style-chips" id="diary-finish-chips"></div>
-      </div>
-
-      <div class="field">
-        <span>Profile stickers</span>
-        <div class="sticker-picker" id="diary-sticker-picker"></div>
-        <p class="photo-hint">CLICK A STICKER TO PLACE IT ON THE PROFILE HEADER · DRAG TO MOVE · USE − / + TO RESIZE AND ROTATE</p>
-      </div>
-
-      <button class="btn btn-primary btn-block" type="button" id="btn-save-customize">Save Look</button>
     </div>
   </div>
 

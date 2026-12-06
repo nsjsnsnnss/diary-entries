@@ -366,12 +366,20 @@ input#join-code {
   z-index: 40;
 }
 
+/* Brand mark sits at the top; the nav links live in a centered flex
+ * column so the menu sits in the visual middle of the screen. */
+.rail-nav {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+}
+
 .rail-brand {
   background: transparent !important;
   color: var(--rail-fg) !important;
 }
-
-.rail-spacer { flex: 1; }
 
 .rail-btn {
   display: flex;
@@ -382,21 +390,24 @@ input#join-code {
   padding: 12px 18px;
   border: none;
   background: transparent;
-  color: #A3A3A3;
+  color: #FFFFFF;
   border-radius: 4px;
   cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
-.rail-btn:hover { color: #FFFFFF; background: rgba(255, 255, 255, 0.07); }
+.rail-btn svg { opacity: 0.9; }
+.rail-btn:hover { color: #FFFFFF; background: #1E1E1E; }
+.rail-btn:hover svg { opacity: 1; }
 
 .rail-btn svg { width: 20px; height: 20px; flex-shrink: 0; }
 
 .rail-label {
   font-family: var(--sans);
-  font-size: 15px;
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none; /* Title Case labels, like VSCO's sidebar */
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #FFFFFF;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -408,7 +419,8 @@ input#join-code {
 }
 
 /* Active/inactive link states are driven by JS hover + :focus-visible. */
-.rail-btn:active { color: var(--rail-fg); background: rgba(255, 255, 255, 0.12); }
+.rail-btn:active { color: #FFFFFF; background: #1E1E1E; }
+.rail-btn:active svg { opacity: 1; }
 .rail-btn:focus-visible { outline: 2px solid var(--rail-fg); outline-offset: -2px; }
 
 /* ---------- Mobile top bar & bottom nav ---------- */
@@ -2007,9 +2019,16 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
 
 /* ---------- Customize modal ---------- */
 
-.customize-card { max-width: 520px; }
+.customize-card {
+  max-width: 820px;
+  width: 92vw;
+  padding: 28px;
+  padding-bottom: 0;
+  display: flex;
+  flex-direction: column;
+}
 
-.customize-preview-wrap { margin-bottom: 18px; }
+.customize-preview-wrap { margin-bottom: 18px; flex-shrink: 0; }
 
 .customize-preview {
   position: relative;
@@ -2089,8 +2108,41 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
 
 .customize-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 14px;
+}
+
+@media (min-width: 768px) {
+  .customize-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+}
+
+.customize-col { min-width: 0; }
+
+.customize-section {
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: var(--canvas);
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.customize-section:last-child { margin-bottom: 0; }
+
+/* Sticky bottom footer: Cancel + Save Changes stay visible while scrolling. */
+.customize-footer {
+  position: sticky;
+  bottom: 0;
+  margin: 20px -28px 0;
+  padding: 14px 28px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  background: var(--canvas);
+  border-top: 1px solid var(--hairline);
+  z-index: 2;
 }
 
 .bg-picker {
@@ -2509,3 +2561,165 @@ input#modal-join-code {
  * ============================================================ */
 
 #diary-finish-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ============================================================
+ * Expanded diary profile design options (settings-driven).
+ * finish / avatarShape / tileStyle / headerAlign / bio come from
+ * journals.settings and are applied live to #screen-journal.
+ * ============================================================ */
+
+/* ---------- Header layout: centered (default) vs left-aligned ---------- */
+
+#screen-journal[data-header-align="left"] .journal-header { text-align: left; }
+#screen-journal[data-header-align="left"] .journal-header-inner {
+  padding-left: 32px;
+  padding-right: 32px;
+}
+#screen-journal[data-header-align="left"] .emblem { margin-left: 0; }
+#screen-journal[data-header-align="left"] .action-row { justify-content: flex-start; }
+#screen-journal[data-header-align="left"] .filter-tabs { justify-content: flex-start; gap: 28px; }
+#screen-journal[data-header-align="left"] .filter-tabs button { padding-left: 0; padding-right: 12px; }
+
+/* ---------- Diary bio / motto under the title ---------- */
+
+.journal-bio {
+  font-size: 0.92rem;
+  color: var(--ink-muted);
+  max-width: 52ch;
+  line-height: 1.6;
+  margin: 0 auto 6px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.journal-bio:empty { display: none; }
+#screen-journal[data-header-align="left"] .journal-bio { margin-left: 0; }
+
+/* ---------- Avatar frame styles ---------- */
+
+#screen-journal[data-avatar-shape="squircle"] #journal-emblem,
+#screen-journal[data-avatar-shape="squircle"] .customize-preview-avatar {
+  border-radius: 26%;
+}
+#screen-journal[data-avatar-shape="square"] #journal-emblem,
+#screen-journal[data-avatar-shape="square"] .customize-preview-avatar {
+  border-radius: 4px;
+}
+#screen-journal[data-avatar-shape="double-ring"] #journal-emblem {
+  border-radius: 50%;
+  border-color: var(--profile-accent);
+  box-shadow: 0 0 0 4px var(--canvas), 0 0 0 6px var(--profile-accent);
+}
+#screen-journal[data-avatar-shape="halo"] #journal-emblem {
+  border-radius: 50%;
+  box-shadow: 0 0 0 6px var(--profile-tint), 0 0 24px 4px var(--profile-tint);
+  border-color: var(--profile-accent);
+}
+
+/* ---------- Gallery tile styles (timeline masonry) ---------- */
+
+#screen-journal[data-tile-style="rounded"] .entry .tile-media,
+#screen-journal[data-tile-style="rounded"] .entry.entry-text {
+  border-radius: 10px;
+  overflow: hidden;
+}
+#screen-journal[data-tile-style="rounded"] .tile-media img,
+#screen-journal[data-tile-style="rounded"] .tile-media video {
+  border-radius: 10px;
+}
+
+#screen-journal[data-tile-style="polaroid"] .entry-media {
+  background: #FFFFFF;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  padding: 10px 10px 42px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+#screen-journal[data-tile-style="polaroid"] .tile-media {
+  background: var(--surface);
+}
+#screen-journal[data-tile-style="polaroid"] .tile-overlay {
+  display: none;
+}
+#screen-journal[data-tile-style="polaroid"] .entry-text {
+  background: #FFFFFF;
+  border: 1px solid var(--hairline);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+
+#screen-journal[data-tile-style="film"] .entry-media .tile-media,
+#screen-journal[data-tile-style="film"] .entry.entry-text {
+  border-radius: 0;
+  padding: 14px;
+  background: #101010;
+  border: 1px solid #000000;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+#screen-journal[data-tile-style="film"] .tile-media img,
+#screen-journal[data-tile-style="film"] .tile-media video {
+  filter: grayscale(0.85) contrast(1.08);
+}
+#screen-journal[data-tile-style="film"] .tile-overlay .ov-author,
+#screen-journal[data-tile-style="film"] .tile-overlay .ov-text { color: rgba(255, 255, 255, 0.92); }
+
+/* ---------- New background patterns / surface finishes ---------- */
+
+#journal-wrap[data-finish="dots"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: radial-gradient(rgba(13, 13, 13, 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+html[data-theme="dark"] #journal-wrap[data-finish="dots"]::after {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px);
+}
+
+#journal-wrap[data-finish="grid"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(13, 13, 13, 0.07) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(90deg, rgba(13, 13, 13, 0.07) 0 1px, transparent 1px 28px);
+}
+html[data-theme="dark"] #journal-wrap[data-finish="grid"]::after {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 28px);
+}
+
+#journal-wrap[data-finish="stripes"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(13, 13, 13, 0.05) 0 6px,
+    transparent 6px 18px
+  );
+}
+html[data-theme="dark"] #journal-wrap[data-finish="stripes"]::after {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.05) 0 6px,
+    transparent 6px 18px
+  );
+}
+
+#journal-wrap[data-finish="aurora"] {
+  background:
+    radial-gradient(60% 40% at 20% 10%, rgba(129, 52, 175, 0.14), transparent 65%),
+    radial-gradient(55% 45% at 85% 20%, rgba(37, 138, 78, 0.13), transparent 60%),
+    radial-gradient(65% 40% at 50% 85%, rgba(221, 42, 123, 0.10), transparent 65%),
+    var(--canvas);
+}
+
+/* The ::after pattern layers sit behind header/timeline content, which
+ * already carries position: relative/absolute rules of their own. */
+#journal-wrap[data-finish] { position: relative; }

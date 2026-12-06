@@ -396,11 +396,38 @@ const ACCENT_CHOICES = ["", "#1D8A4E", "#DD2A7B", "#515BD4", "#E6A100", "#0D0D0D
 
 /** Profile surface finishes applied across the diary profile page. */
 const FINISH_CHOICES = [
-  { id: "clean", label: "Clean Matte" },
-  { id: "grainy", label: "Grainy" },
-  { id: "shiny", label: "Shiny" },
+  { id: "matte", label: "Clean Matte" },
+  { id: "grainy", label: "Analog Film Grain" },
+  { id: "shiny", label: "Glossy Sheen" },
   { id: "paper", label: "Editorial Paper" },
   { id: "gradient", label: "Soft Gradient" },
+  { id: "dots", label: "Notebook Dot Grid" },
+  { id: "grid", label: "Fine Graph Lines" },
+  { id: "stripes", label: "Subtle Diagonal Stripes" },
+  { id: "aurora", label: "Soft Aurora Glow" },
+];
+
+/** Legacy finish ids from before the expanded set; remapped on load. */
+const FINISH_ALIASES = { clean: "matte" };
+
+const AVATAR_SHAPE_CHOICES = [
+  { id: "circle", label: "Classic Circle" },
+  { id: "squircle", label: "Soft Squircle" },
+  { id: "square", label: "Sharp Square" },
+  { id: "double-ring", label: "Double Outline Ring" },
+  { id: "halo", label: "Accent Glow Ring" },
+];
+
+const TILE_STYLE_CHOICES = [
+  { id: "vsco", label: "Sharp 0px" },
+  { id: "rounded", label: "Soft 10px" },
+  { id: "polaroid", label: "Polaroid Frame" },
+  { id: "film", label: "Dark Film Border" },
+];
+
+const HEADER_ALIGN_CHOICES = [
+  { id: "center", label: "Centered Editorial" },
+  { id: "left", label: "Left-Aligned Magazine" },
 ];
 const TEXT_COLOR_CHOICES = ["", "#6E6E6E", "#8134AF", "#DD2A7B", "#1D8A4E", "#0D63C6"];
 const TINT_CHOICES = ["", "#FDF6E3", "#FDE8F0", "#E8F4FD", "#F0F9F0", "#F5EEF8", "#101012"];
@@ -1923,7 +1950,12 @@ function openCustomize() {
     font: s.font || "",
     accent: s.accent || "",
     bg: s.bg || "",
-    finish: s.finish || "",
+    // Legacy "clean" id remapped to the expanded set's "matte".
+    finish: FINISH_ALIASES[s.finish] || s.finish || "matte",
+    bio: s.bio || "",
+    headerAlign: s.headerAlign === "left" ? "left" : "center",
+    avatarShape: AVATAR_SHAPE_CHOICES.some((a) => a.id === s.avatarShape) ? s.avatarShape : "circle",
+    tileStyle: TILE_STYLE_CHOICES.some((t) => t.id === s.tileStyle) ? s.tileStyle : "vsco",
     stickers: Array.isArray(s.stickers) ? [...s.stickers] : [],
     profileStickers: Array.isArray(s.profileStickers)
       ? s.profileStickers.map((st) => ({ ...st }))
@@ -2017,6 +2049,33 @@ function renderCustomizeEditor() {
     renderCustomizeEditor();
   });
 
+  // Diary bio / motto (live-edited text field)
+  const bioInput = $("#diary-bio-input");
+  if (bioInput) {
+    bioInput.value = s.bio || "";
+    bioInput.oninput = () => {
+      s.bio = bioInput.value;
+    };
+  }
+
+  // Header alignment chips
+  renderChoiceChips($("#diary-align-chips"), HEADER_ALIGN_CHOICES, s.headerAlign, (align) => {
+    s.headerAlign = align;
+    renderCustomizeEditor();
+  });
+
+  // Avatar frame style chips
+  renderChoiceChips($("#diary-avatar-shape-chips"), AVATAR_SHAPE_CHOICES, s.avatarShape, (shape) => {
+    s.avatarShape = shape;
+    renderCustomizeEditor();
+  });
+
+  // Gallery tile style chips
+  renderChoiceChips($("#diary-tile-chips"), TILE_STYLE_CHOICES, s.tileStyle, (tile) => {
+    s.tileStyle = tile;
+    renderCustomizeEditor();
+  });
+
   // Profile sticker picker (placed on the profile header itself)
   renderStickerPicker($("#diary-sticker-picker"), s.profileStickers, addProfileSticker);
   // Mirror the working copy onto the live profile header for direct editing.
@@ -2032,6 +2091,20 @@ function renderFinishChips(wrap, selected, onPick) {
     btn.className = "style-chip" + (f.id === selected ? " active" : "");
     btn.textContent = f.label;
     btn.addEventListener("click", () => onPick(f.id));
+    wrap.appendChild(btn);
+  }
+}
+
+/** Generic id/label chip picker (header alignment, avatar frame, tiles). */
+function renderChoiceChips(wrap, choices, selected, onPick) {
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  for (const c of choices) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "style-chip" + (c.id === selected ? " active" : "");
+    btn.textContent = c.label;
+    btn.addEventListener("click", () => onPick(c.id));
     wrap.appendChild(btn);
   }
 }
@@ -2175,7 +2248,7 @@ async function handleSaveCustomize() {
     /* toast already shown */
   } finally {
     btn.disabled = false;
-    btn.textContent = "Save Look";
+    btn.textContent = "Save Changes";
   }
 }
 
@@ -2288,8 +2361,26 @@ function renderJournal() {
   wrap.style.setProperty("--profile-tint", vars.tint || "transparent");
   wrap.style.setProperty("--profile-border", vars.border || "var(--hairline)");
 
-  // Surface finish / texture (grain, gloss, paper, gradient).
-  wrap.dataset.finish = FINISH_CHOICES.some((f) => f.id === s.finish) ? s.finish : "clean";
+  // Surface finish / texture (grain, gloss, paper, gradient, patterns…).
+  // Legacy "clean" id remaps to "matte".
+  const finish = FINISH_ALIASES[s.finish] || s.finish || "matte";
+  wrap.dataset.finish = FINISH_CHOICES.some((f) => f.id === finish) ? finish : "matte";
+
+  // Expanded profile design options: header layout, avatar frame and
+  // gallery tile style are set on the whole screen so the gallery and
+  // header pick them up together.
+  const screen = $("#screen-journal");
+  screen.dataset.headerAlign = s.headerAlign === "left" ? "left" : "center";
+  screen.dataset.avatarShape = AVATAR_SHAPE_CHOICES.some((a) => a.id === s.avatarShape)
+    ? s.avatarShape
+    : "circle";
+  screen.dataset.tileStyle = TILE_STYLE_CHOICES.some((t) => t.id === s.tileStyle)
+    ? s.tileStyle
+    : "vsco";
+
+  // Diary bio / motto under the title.
+  const bioEl = $("#journal-bio");
+  if (bioEl) bioEl.textContent = s.bio || "";
 
   // Profile stickers.
   renderJournalStickers();
@@ -3098,6 +3189,7 @@ function wireEvents() {
   });
 
   $("#btn-close-customize").addEventListener("click", closeCustomize);
+  $("#btn-cancel-customize").addEventListener("click", closeCustomize);
   $("#customize-modal").addEventListener("click", (e) => {
     if (e.target.id === "customize-modal") closeCustomize();
   });
