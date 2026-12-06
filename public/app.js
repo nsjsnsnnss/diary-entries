@@ -2360,6 +2360,9 @@ function renderJournal() {
   wrap.style.setProperty("--profile-surface", vars.surface || "transparent");
   wrap.style.setProperty("--profile-tint", vars.tint || "transparent");
   wrap.style.setProperty("--profile-border", vars.border || "var(--hairline)");
+  // Canvas color behind the pattern layer: accent surface tint when one is
+  // chosen, plain canvas otherwise.
+  wrap.style.setProperty("--profile-canvas", s.accent ? vars.surface : "var(--canvas)");
 
   // Surface finish / texture (grain, gloss, paper, gradient, patterns…).
   // Legacy "clean" id remaps to "matte".

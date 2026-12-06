@@ -1892,6 +1892,7 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
   --profile-surface: transparent;
   --profile-tint: transparent;
   --profile-border: var(--hairline);
+  --profile-canvas: #FFFFFF;
   position: relative;
   isolation: isolate; /* background pseudo-layers never reach gallery media */
   background: var(--canvas);
@@ -1906,12 +1907,20 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
 
 .journal-header { position: relative; }
 
-/* ---------- Frame layering: background behind, content in front ----------
- * Every finish/pattern texture (grain, gloss, paper, dots, grid, stripes,
- * aurora) lives on the two background pseudo-elements of #screen-journal
- * at z-index 0. All foreground content (hero/banner, avatar, tabs, gallery)
- * is elevated above them at z-index 2, so textures can never wash over the
- * cover photo or diary entry media on laptop or mobile. */
+/* ---------- Frame layering: 3-layer stack ----------
+ * Layer 0: #screen-journal base color (--profile-canvas).
+ * Layer 1: #screen-journal::before carries the finish/pattern texture at
+ *          z-index 1 — above the base color, below all content. It must
+ *          never be z-index: -1, which would drop it behind the base color.
+ * Layer 2: every content section (banner, avatar, stickers, title/bio,
+ *          buttons, tabs, #timeline) at z-index 2, fully untouched. */
+
+#screen-journal {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  background-color: var(--profile-canvas, #FFFFFF);
+}
 
 #screen-journal::before,
 #screen-journal::after {
@@ -1919,13 +1928,14 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 0;
+  z-index: 1;
 }
 
-/* Foreground content layer above both pseudo-elements. */
+/* Foreground content layer above the pattern layers. */
 #screen-journal .journal-header,
 #screen-journal .journal-banner,
 #screen-journal .journal-header-inner,
+#screen-journal .journal-stickers,
 #screen-journal .emblem,
 #screen-journal .filter-tabs,
 #screen-journal .timeline,
@@ -2006,42 +2016,45 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
   z-index: 0;
 }
 
-/* Grain texture: full-page, background layer only. */
+/* ---------- Surface finishes (Layer 1: #screen-journal::before) ----------
+ * Every texture must be clearly visible on white and accent-tinted canvas
+ * while staying strictly behind banner, avatar, text and gallery media. */
+
+#screen-journal[data-finish="matte"]::before { background: none; }
+
+/* Analog film grain: clearly visible turbulence noise tile. */
 #screen-journal[data-finish="grainy"]::before {
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/><feColorMatrix type='saturate' values='0'/></filter><rect width='140' height='140' filter='url(%23n)' opacity='0.10'/></svg>");
-  background-size: 140px 140px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/><feColorMatrix type='saturate' values='0'/></filter><rect width='180' height='180' filter='url(%23n)'/></svg>");
+  background-repeat: repeat;
+  background-size: 180px 180px;
+  opacity: 0.28;
 }
 
-/* Glossy sheen: full-page diagonal highlight on the background layer. */
+/* Glossy diagonal sheen + luminous specular bands. */
 #screen-journal[data-finish="shiny"]::before {
-  background:
-    linear-gradient(115deg, rgba(255,255,255,0) 34%, rgba(255,255,255,0.45) 48%, rgba(255,255,255,0.08) 55%, rgba(255,255,255,0.34) 68%, rgba(255,255,255,0) 78%);
+  background: linear-gradient(125deg, rgba(255,255,255,0.65) 0%, rgba(255,255,255,0.08) 28%, rgba(255,255,255,0.5) 48%, rgba(0,0,0,0.05) 68%, rgba(255,255,255,0.4) 100%);
 }
 
-/* Paper weave + vignette on the background layer. */
+/* Warm editorial paper: cross-hatch fibers + warm tint. */
 #screen-journal[data-finish="paper"]::before {
   background:
-    repeating-linear-gradient(0deg, rgba(120, 100, 80, 0.05) 0 1px, transparent 1px 3px),
-    repeating-linear-gradient(90deg, rgba(120, 100, 80, 0.04) 0 1px, transparent 1px 4px);
-  box-shadow: inset 0 0 60px rgba(180, 160, 120, 0.12);
-}
-#screen-journal[data-finish="paper"] {
-  background: linear-gradient(180deg, #FBF8F3, var(--canvas) 400px);
+    repeating-linear-gradient(0deg, rgba(120, 100, 80, 0.10) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(120, 100, 80, 0.08) 0 1px, transparent 1px 4px),
+    linear-gradient(180deg, rgba(247, 240, 228, 0.85), rgba(251, 248, 243, 0.5) 55%, transparent);
+  box-shadow: inset 0 0 60px rgba(180, 160, 120, 0.14);
 }
 
-/* Gradient finish tints the page canvas. */
-#screen-journal[data-finish="gradient"] {
-  background: linear-gradient(150deg, var(--profile-tint), var(--profile-surface) 55%, var(--canvas));
-}
+/* Gradient: accent-driven soft blend down the canvas. */
 #screen-journal[data-finish="gradient"]::before {
-  background: radial-gradient(120% 70% at 80% 0%, rgba(255,255,255,0.25), transparent 60%);
+  background:
+    linear-gradient(180deg, var(--profile-tint), transparent 45%),
+    linear-gradient(165deg, var(--profile-tint) 0%, transparent 40%, var(--profile-surface) 100%);
 }
 
-/* Accent tint flows down the whole profile page behind tabs + gallery. */
+/* The wrap stays fully transparent so the page canvas and its pattern
+ * layers (::before at z-index 1) show through beneath all content. */
 #journal-wrap {
-  background:
-    linear-gradient(180deg, var(--profile-tint), transparent 560px),
-    var(--canvas);
+  background: transparent;
 }
 
 #journal-header {
@@ -2797,50 +2810,51 @@ input#modal-join-code {
 #screen-journal[data-tile-style="film"] .tile-overlay .ov-author,
 #screen-journal[data-tile-style="film"] .tile-overlay .ov-text { color: rgba(255, 255, 255, 0.92); }
 
-/* ---------- New background patterns / surface finishes ----------
- * All patterns live on #screen-journal::after (z-index 0), strictly in the
- * background — they can never affect gallery media. */
+/* ---------- New background patterns / surface finishes (Layer 1) ----------
+ * All patterns live on #screen-journal::before (z-index 1), strictly behind
+ * content — visible on the canvas, never touching gallery media. */
 
-#screen-journal[data-finish="dots"]::after {
-  background-image: radial-gradient(rgba(13, 13, 13, 0.14) 1px, transparent 1px);
-  background-size: 22px 22px;
+#screen-journal[data-finish="dots"]::before {
+  background-image: radial-gradient(rgba(0, 0, 0, 0.18) 1.5px, transparent 1.5px);
+  background-size: 20px 20px;
 }
-html[data-theme="dark"] #screen-journal[data-finish="dots"]::after {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px);
+html[data-theme="dark"] #screen-journal[data-finish="dots"]::before {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.22) 1.5px, transparent 1.5px);
 }
 
-#screen-journal[data-finish="grid"]::after {
+#screen-journal[data-finish="grid"]::before {
   background-image:
-    repeating-linear-gradient(0deg, rgba(13, 13, 13, 0.07) 0 1px, transparent 1px 28px),
-    repeating-linear-gradient(90deg, rgba(13, 13, 13, 0.07) 0 1px, transparent 1px 28px);
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.12) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.12) 0 1px, transparent 1px 28px);
 }
-html[data-theme="dark"] #screen-journal[data-finish="grid"]::after {
+html[data-theme="dark"] #screen-journal[data-finish="grid"]::before {
   background-image:
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 28px),
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 28px);
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.12) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.12) 0 1px, transparent 1px 28px);
 }
 
-#screen-journal[data-finish="stripes"]::after {
+#screen-journal[data-finish="stripes"]::before {
   background-image: repeating-linear-gradient(
     45deg,
-    rgba(13, 13, 13, 0.05) 0 6px,
-    transparent 6px 18px
+    rgba(0, 0, 0, 0.07) 0 10px,
+    transparent 10px 22px
   );
 }
-html[data-theme="dark"] #screen-journal[data-finish="stripes"]::after {
+html[data-theme="dark"] #screen-journal[data-finish="stripes"]::before {
   background-image: repeating-linear-gradient(
     45deg,
-    rgba(255, 255, 255, 0.05) 0 6px,
-    transparent 6px 18px
+    rgba(255, 255, 255, 0.09) 0 10px,
+    transparent 10px 22px
   );
 }
 
-#screen-journal[data-finish="aurora"] {
+/* Aurora: layered accent-driven radial mesh glows. */
+#screen-journal[data-finish="aurora"]::before {
   background:
-    radial-gradient(60% 40% at 20% 10%, rgba(129, 52, 175, 0.14), transparent 65%),
-    radial-gradient(55% 45% at 85% 20%, rgba(37, 138, 78, 0.13), transparent 60%),
-    radial-gradient(65% 40% at 50% 85%, rgba(221, 42, 123, 0.10), transparent 65%),
-    var(--canvas);
+    radial-gradient(60% 40% at 20% 10%, var(--profile-tint), transparent 65%),
+    radial-gradient(55% 45% at 85% 20%, var(--profile-tint), transparent 60%),
+    radial-gradient(65% 40% at 50% 85%, var(--profile-surface), transparent 65%),
+    radial-gradient(40% 30% at 70% 60%, rgba(255, 255, 255, 0.35), transparent 70%);
 }
 
 /* ============================================================
