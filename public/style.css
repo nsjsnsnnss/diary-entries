@@ -15,6 +15,9 @@
   --rail-fg: #FFFFFF;
   --rail-inactive: #9A9A9A;
   --shadow: rgba(0, 0, 0, 0.06);
+  /* Shared desktop sidebar width + high-contrast Home page line color. */
+  --sidebar-w: 240px;
+  --home-line: #000000;
   --sans: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", monospace;
   --font-serif: "Lora", Georgia, serif;
@@ -37,6 +40,7 @@ html[data-theme="dark"] {
   --rail-fg: #F2F2F2;
   --rail-inactive: #6A6A70;
   --shadow: rgba(0, 0, 0, 0.4);
+  --home-line: #FFFFFF;
 }
 
 * { box-sizing: border-box; }
@@ -351,29 +355,29 @@ input#join-code {
 }
 .journal-row-remove:hover { color: var(--ink); border-color: var(--hairline); }
 
-/* ---------- Desktop left sidebar (VSCO-style, 200px with labels) ---------- */
+/* ---------- Desktop left sidebar (VSCO-style, 240px with labels) ---------- */
 
 .rail {
   display: none;
   position: fixed;
   top: 0; left: 0; bottom: 0;
-  width: 200px;
+  width: var(--sidebar-w, 240px);
   background: var(--rail-bg);
   flex-direction: column;
   align-items: stretch;
-  padding: 24px 14px 24px;
+  padding: 24px 14px;
   gap: 2px;
   z-index: 40;
 }
 
-/* Brand mark sits at the top; the nav links live in a centered flex
- * column so the menu sits in the visual middle of the screen. */
+/* Brand mark sits at the top; the nav list spreads the 6 features evenly
+ * across the full height of the black bar (top to bottom). */
 .rail-nav {
   flex: 1;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 10px;
+  justify-content: space-evenly;
+  padding: 32px 20px;
 }
 
 .rail-brand {
@@ -403,7 +407,7 @@ input#join-code {
 
 .rail-label {
   font-family: var(--sans);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -510,10 +514,29 @@ input#join-code {
 /* ---------- Journal header (open, borderless VSCO profile) ---------- */
 
 .journal-wrap {
-  max-width: 1180px;
+  /* The accent background itself fills the full width of #screen-journal;
+   * all profile content lives in a symmetrical centered container. */
+  max-width: none;
   margin: 0 auto;
   padding: 0 0 96px;
   position: relative;
+}
+
+/* Symmetrical centered container for every profile element: banner,
+ * avatar/header info, filter tabs and masonry gallery frame equally on
+ * both the left (sidebar edge) and the right screen edge. */
+@media (min-width: 768px) {
+  .journal-header,
+  #journal-header .journal-header-inner,
+  .timeline {
+    max-width: 1120px;
+    width: calc(100% - 80px);
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
+@media (max-width: 767px) {
+  .journal-header-inner { padding-left: 12px; padding-right: 12px; }
 }
 
 .journal-header {
@@ -1094,11 +1117,25 @@ input#join-code {
   .rail { display: flex; }
   .topbar, .bottom-nav { display: none; }
 
-  /* The shared 200px sidebar overlays every screen, so both the journal
-   * wrap and the home screen clear its column on desktop. */
-  .journal-wrap { padding-left: 200px; }
+  /* The shared 240px sidebar overlays every screen. The home screen and the
+   * journal screen both clear it with margin-left + width calc, then center
+   * their content so space left of the content and the right screen edge is
+   * mathematically equal. */
+  .screen-home {
+    margin-left: var(--sidebar-w);
+    width: calc(100% - var(--sidebar-w));
+    padding-left: 32px;
+    padding-right: 32px;
+    box-sizing: border-box;
+  }
 
-  .screen-home { padding-left: 200px; }
+  #screen-journal {
+    margin-left: var(--sidebar-w);
+    width: calc(100% - var(--sidebar-w));
+    min-height: 100vh;
+    padding: 0;
+    box-sizing: border-box;
+  }
 }
 
 /* Onboarding (inside Home when there are no diaries) stays narrow on desktop */
@@ -1106,8 +1143,7 @@ input#join-code {
 
 /* Small phones: tighten gutters, keep 2 masonry columns, no overflow */
 @media (max-width: 420px) {
-  .journal-header-inner { padding: 40px 14px 24px; }
-  .journal-banner { height: 150px; }
+  .journal-header-inner { padding: 16px 14px 24px; }
   .timeline { padding: 0 16px; }
   .hero h1 { font-size: 1.55rem; }
   #journal-name { font-size: 1.5rem; }
@@ -1832,18 +1868,34 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
 
 .journal-header { position: relative; }
 
-/* Cover photo: only rendered when the diary has one — full-bleed
- * edge-to-edge 200px banner with the avatar overlapping its center. */
+/* ---------- Framed editorial banner + elevated cutout avatar ----------
+ * The banner is a rounded card inside the centered profile wrapper with a
+ * soft bottom gradient; the avatar sits beneath it, overlapping the bottom
+ * half via a negative margin so the banner cleanly covers its top 50%. */
+
 .journal-banner {
   position: relative;
   width: 100%;
-  height: 200px;
-  margin: 0;
-  border-radius: 0;
+  height: 175px;
+  margin: 12px 0 0;
+  border-radius: 16px;
   overflow: hidden;
   background: transparent;
 }
 .journal-banner:empty { display: none; }
+
+/* Soft visual blend along the lower edge of the banner photo. */
+.journal-banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.28) 0%, transparent 55%);
+}
+@media (min-width: 768px) {
+  .journal-banner { margin-top: 28px; height: 260px; border-radius: 20px; }
+}
 
 .journal-cover {
   position: absolute;
@@ -1922,7 +1974,7 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
 .journal-header-inner {
   position: relative;
   z-index: 3;
-  padding: 56px 20px 36px;
+  padding: 16px 20px 36px; /* 16px below the avatar before the Diary Title */
 }
 
 .journal-stickers {
@@ -1974,11 +2026,17 @@ html:not([data-theme="dark"]) .theme-toggle-moon { display: none; }
 
 .emblem {
   position: relative;
-  z-index: 1;
-  width: 108px;
-  height: 108px;
-  margin: -54px auto 18px; /* overlap the cover banner's bottom center */
-  border: 3px solid var(--canvas);
+  z-index: 4;
+  width: 96px;
+  height: 96px;
+  margin: -48px auto 0; /* banner covers exactly the avatar's top half */
+  border: 6px solid var(--profile-canvas, #FFFFFF);
+  border-radius: 50%;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+  background: var(--ink-solid);
+}
+@media (min-width: 768px) {
+  .emblem { width: 124px; height: 124px; margin-top: -62px; }
 }
 #journal-header .emblem { overflow: hidden; }
 #journal-header .emblem img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -2723,3 +2781,30 @@ html[data-theme="dark"] #journal-wrap[data-finish="stripes"]::after {
 /* The ::after pattern layers sit behind header/timeline content, which
  * already carries position: relative/absolute rules of their own. */
 #journal-wrap[data-finish] { position: relative; }
+
+/* ============================================================
+ * Home page high-contrast lines (light & dark, mobile & laptop)
+ * Every muted grey border/divider on the Home screen becomes a bold
+ * 2px line: pitch black in light mode, crisp white in dark mode.
+ * ============================================================ */
+
+.home-header { border-bottom: 2px solid var(--home-line); }
+.stories-bar-wrap { border-bottom: 2px solid var(--home-line); }
+
+.post { border: 2px solid var(--home-line); }
+.post-action-bar { border-top: 2px solid var(--home-line); }
+.inline-comment-form { border-top: 2px solid var(--home-line); }
+.music-bar { border: 2px solid var(--home-line); }
+
+/* Onboarding cards on the Home screen follow the same bold line language. */
+.home-onboarding .card { border: 2px solid var(--home-line); }
+.home-onboarding .or-divider::before,
+.home-onboarding .or-divider::after { height: 2px; background: var(--home-line); }
+.home-onboarding input,
+.home-onboarding textarea,
+.home-onboarding .type-option span { border: 2px solid var(--home-line); }
+
+/* No faint grey hairlines remain anywhere on the Home page. */
+.screen-home .card,
+.screen-home .or-divider::before,
+.screen-home .or-divider::after { border-color: var(--home-line); }
