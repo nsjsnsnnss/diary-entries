@@ -2365,6 +2365,9 @@ function renderJournal() {
   // Legacy "clean" id remaps to "matte".
   const finish = FINISH_ALIASES[s.finish] || s.finish || "matte";
   wrap.dataset.finish = FINISH_CHOICES.some((f) => f.id === finish) ? finish : "matte";
+  // Mirror the finish onto the screen element: all background textures
+  // render on #screen-journal::before/::after behind the content.
+  $("#screen-journal").dataset.finish = wrap.dataset.finish;
 
   // Expanded profile design options: header layout, avatar frame and
   // gallery tile style are set on the whole screen so the gallery and
@@ -2933,6 +2936,13 @@ function renderTimeline() {
   for (const entry of entries) {
     list.appendChild(buildGalleryTile(entry, j.code));
   }
+
+  // Fewer entries than columns looks off-balance (2 photos crammed into the
+  // left half of a 4-column grid), so cap the column count at the entry
+  // count and narrow the gallery when there are only 1-2 tiles.
+  const cols = Math.max(1, Math.min(entries.length, window.innerWidth >= 768 ? 4 : 2));
+  list.dataset.cols = String(cols);
+  list.style.setProperty("--gallery-cols", String(cols));
 }
 
 /** One VSCO gallery tile for the journal timeline. */
